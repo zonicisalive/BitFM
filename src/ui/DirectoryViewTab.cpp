@@ -3,6 +3,8 @@
 #include "UserEnvironment.h"
 #include "AppSettings.h"
 #include "AppLauncher.h"
+#include "Archive.h"
+#include <QInputDialog>
 #include <QVBoxLayout>
 #include <QUrl>
 #include <QDir>
@@ -41,9 +43,7 @@ DirectoryViewTab::DirectoryViewTab(const QString &initialPath, QWidget *parent)
     m_searchDebounceTimer.setSingleShot(true);
     m_searchDebounceTimer.setInterval(180);
     connect(&m_searchDebounceTimer, &QTimer::timeout, this, [this]() {
-        if (!m_lastSearchPattern.isEmpty()) {
-            m_fileModel->searchRecursive(m_lastSearchPattern, m_lastSearchRegex);
-        }
+        if (m_searchActive) m_fileModel->searchRecursive(m_lastSearchPattern, m_lastSearchRegex, m_lastSearchFilter);
     });
 }
 
@@ -74,12 +74,20 @@ void DirectoryViewTab::setupUi() {
             if (res == QMessageBox::Yes) {
                 FileOperations ops;
                 ops.restoreFromTrash({ path }, this);
-                m_fileModel->refresh();
             }
             return;
         }
-        if (FileSystemModel::isVirtualPath(path) || QFileInfo(path).isDir()) {
+        if (Archive::isPath(path)) {
+            const FileItem *item = m_fileModel->itemAt(m_fileModel->findRowByPath(path));
+            if (!item || item->isDirectory) { navigateTo(path); return; }
+            m_fileView->withRealFiles({ path }, [this](const QStringList &files) {
+                if (Archive::isBrowsable(files.first())) navigateTo(Archive::makePath(files.first()));   // an archive in an archive
+                else AppLauncher::instance().openPath(files.first());
+            });
+        } else if (FileSystemModel::isVirtualPath(path) || QFileInfo(path).isDir()) {
             navigateTo(path);
+        } else if (Archive::isBrowsable(path)) {
+            navigateTo(Archive::makePath(path));
         } else {
             AppLauncher::instance().openPath(path);
         }
@@ -94,6 +102,8 @@ void DirectoryViewTab::setupUi() {
     connect(m_fileView, &FileViewWidget::searchRequested, this, &DirectoryViewTab::openSearch);
 
     connect(m_fileModel, &FileSystemModel::directoryLoaded, this, &DirectoryViewTab::onDirectoryLoaded);
+    connect(m_fileModel, &FileSystemModel::archivePasswordNeeded, this, &DirectoryViewTab::askArchivePassword);
+    connect(m_fileModel, &FileSystemModel::searchRunningChanged, this, &DirectoryViewTab::searchRunningChanged);
     connect(m_fileModel, &FileSystemModel::directoryLoadError, this, &DirectoryViewTab::onDirectoryLoadError);
 
     connect(m_proxyModel, &FileFilterProxyModel::filterChanged, this, &DirectoryViewTab::onFilterChanged);
@@ -110,7 +120,6 @@ void DirectoryViewTab::setupUi() {
         if (!sel.isEmpty()) {
             FileOperations ops;
             ops.restoreFromTrash(sel, this);
-            m_fileModel->refresh();
         }
     });
 
@@ -123,14 +132,12 @@ void DirectoryViewTab::setupUi() {
             if (reply != QMessageBox::Yes) return;
             FileOperations ops;
             ops.deletePermanently(sel, this);
-            m_fileModel->refresh();
         }
     });
 
     connect(m_trashBar, &TrashBarWidget::emptyTrashRequested, this, [this]() {
         FileOperations ops;
         ops.emptyTrash(this);
-        m_fileModel->refresh();
     });
 }
 
@@ -138,13 +145,15 @@ QString DirectoryViewTab::currentPath()       const { return m_currentPath; }
 FileSystemModel* DirectoryViewTab::fileModel() const { return m_fileModel; }
 FileFilterProxyModel* DirectoryViewTab::proxyModel() const { return m_proxyModel; }
 FileViewWidget* DirectoryViewTab::fileView()  const { return m_fileView; }
-bool DirectoryViewTab::canGoUp() const { return m_currentPath.startsWith('/') && QDir(m_currentPath).absolutePath() != "/"; }
+bool DirectoryViewTab::canGoUp() const { return !FileSystemModel::parentOf(m_currentPath).isEmpty(); }
 ErrorBannerWidget* DirectoryViewTab::errorBanner() const { return m_errorBanner; }
 TrashBarWidget* DirectoryViewTab::trashBar() const { return m_trashBar; }
 QStringList DirectoryViewTab::selectedPaths() const { return m_fileView->selectedPaths(); }
 
 QString DirectoryViewTab::currentFolderName() const {
     if (m_currentPath == "/") return "/";
+    QString archive, inner;
+    if (Archive::splitPath(m_currentPath, &archive, &inner)) return QFileInfo(inner.isEmpty() ? archive : inner).fileName();
     QFileInfo info(m_currentPath);
     return info.fileName().isEmpty() ? m_currentPath : info.fileName();
 }
@@ -172,8 +181,11 @@ bool DirectoryViewTab::navigateTo(const QString &path, bool recordHistory) {
         }
     }
     // Going up selects the folder we came out of, however the move was triggered.
-    if (m_currentPath.startsWith('/') && clean.startsWith('/') && QFileInfo(m_currentPath).absolutePath() == clean)
-        m_lastSelected.insert(clean, m_currentPath);
+    if (FileSystemModel::parentOf(m_currentPath) == clean) {
+        QString archive, inner;
+        const bool leaving = Archive::splitPath(m_currentPath, &archive, &inner) && inner.isEmpty();
+        m_lastSelected.insert(clean, leaving ? archive : m_currentPath);
+    }
 
     if (m_pendingSelectPaths.isEmpty()) {
         const QString remembered = m_lastSelected.value(clean);
@@ -240,9 +252,7 @@ void DirectoryViewTab::navigateForward() {
     updateNavigationButtons();
 }
 void DirectoryViewTab::navigateUp() {
-    if (!m_currentPath.startsWith('/')) return; // virtual locations (recent:, tags:) have no parent
-    QDir dir(m_currentPath);
-    if (dir.cdUp()) navigateTo(dir.absolutePath());
+    if (const QString up = FileSystemModel::parentOf(m_currentPath); !up.isEmpty()) navigateTo(up);
 }
 void DirectoryViewTab::navigateHome() {
     navigateTo(UserEnvironment::realUserHome());
@@ -274,20 +284,21 @@ void DirectoryViewTab::openSearch() {
     emit searchOpenRequested();
 }
 
-void DirectoryViewTab::applySearch(const QString &pattern, bool isRegex) {
+void DirectoryViewTab::applySearch(const QString &pattern, bool isRegex, const SearchFilter &filter) {
     m_searchActive = true;
     m_lastSearchPattern = pattern.trimmed();
     m_lastSearchRegex = isRegex;
+    m_lastSearchFilter = filter;
 
-    if (m_lastSearchPattern.isEmpty()) {
+    if (m_lastSearchPattern.isEmpty() && !filter.narrows()) {
         m_searchDebounceTimer.stop();
         m_fileModel->cancelSearch();
         m_proxyModel->setSearchPattern(QString());
     } else {
-        // 1. Instant 0ms local directory filter
-        m_proxyModel->setSearchPattern(m_lastSearchPattern, isRegex);
+        // 1. Instant 0ms local directory filter; it knows names only
+        m_proxyModel->setSearchPattern(filter.isActive() ? QString() : m_lastSearchPattern, isRegex);
         // 2. Debounced background recursive search across subfolders
-        m_searchDebounceTimer.start(180);
+        m_searchDebounceTimer.start(filter.contents ? 400 : 180);
     }
 }
 
@@ -315,6 +326,29 @@ void DirectoryViewTab::closeSearch() {
     m_lastSearchPattern.clear();
     if (m_fileModel) m_fileModel->cancelSearch();
     if (m_proxyModel) m_proxyModel->setSearchPattern(QString());
+}
+
+// Asked when even the list of files is encrypted.
+void DirectoryViewTab::askArchivePassword(const QString &archive) {
+    if (m_passwordDialog) return;
+    auto *dlg = new QInputDialog(window());
+    m_passwordDialog = dlg;
+    dlg->setAttribute(Qt::WA_DeleteOnClose);
+    dlg->setWindowTitle(tr("Password Required"));
+    const QString name = QFileInfo(archive).fileName();
+    dlg->setLabelText(ArchiveCache::instance().password(archive).isEmpty()
+        ? tr("'%1' is protected. Enter its password:").arg(name) : tr("That password does not open '%1'. Try again:").arg(name));
+    dlg->setTextEchoMode(QLineEdit::Password);
+    connect(dlg, &QDialog::finished, this, [this, dlg, archive](int result) {
+        m_passwordDialog = nullptr;
+        if (result == QDialog::Accepted && !dlg->textValue().isEmpty()) {
+            ArchiveCache::instance().setPassword(archive, dlg->textValue());
+            m_fileModel->refresh();
+        } else if (Archive::isPath(m_currentPath)) {
+            navigateTo(QFileInfo(archive).absolutePath());
+        }
+    });
+    dlg->open();
 }
 
 void DirectoryViewTab::showErrorMessage(const QString &title, const QString &message) {

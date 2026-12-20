@@ -1,4 +1,6 @@
 #pragma once
+#include <functional>
+#include <QIcon>
 #include <QPixmap>
 #include <QColor>
 
@@ -82,6 +84,17 @@ public:
     static QString css(const QString &sheet);
     // Theme icon recoloured to one flat colour, so glyphs follow the theme rather than the icon set.
     static QPixmap tintedIcon(const QString &name, const QString &fallback, const QColor &color, int px = 16);
+    // Action glyph: one flat colour taken from the active theme each time it is painted, so it
+    // stays visible on light and dark alike and follows theme changes by itself.
+    static QIcon glyph(const QString &name, const QString &fallback = QString(), bool accentWhenOn = true);
+    // Style a widget now and again on every theme change. `sheet` goes through css().
+    static void styled(QWidget *widget, std::function<QString()> sheet);
+    static QString mix(const QString &over, const QString &under, double amount);   // opaque blend of two colours
+    static QString readableOn(const QString &background);   // near-black or white, whichever reads better
+    static QString fieldColor();      // ground of text fields and lists inside dialogs
+    static bool isDark();
+    static QString inkHtml(QString html);                   // ink() for every colour in a piece of HTML
+    static QString ink(const QString &pastel);              // a pastel made for dark grounds, deepened on light themes
 
     // Theme Mode: Built-in Presets vs External File Sync
     ThemeMode themeMode() const;
@@ -114,6 +127,8 @@ public:
     static QString ACCENT_PRESS;
     static QString ACCENT_SOFT;       // accent tint: hover state of buttons, rows, tabs
     static QString ACCENT_SOFT_PRESS; // stronger tint: pressed state
+    static QString ON_ACCENT;         // text and glyphs on an accent fill
+    static QString ON_SELECTION;      // the same on a selected item
     static QString TEXT_PRIMARY;
     static QString TEXT_SECONDARY;
     static QString TEXT_MUTED;

@@ -33,7 +33,16 @@ set(CORE_SOURCES
     src/core/FileSystemModel.cpp
     src/core/FileOperations.h
     src/core/FileOperations.cpp
+    src/core/UndoManager.h
     src/core/UndoManager.cpp
+    src/core/FileJob.h
+    src/core/FileJob.cpp
+    src/core/Archive.h
+    src/core/Archive.cpp
+    src/core/CustomActions.h
+    src/core/CustomActions.cpp
+    src/core/Translation.h
+    src/core/Translation.cpp
     src/core/ThumbnailProvider.h
     src/core/ThumbnailProvider.cpp
     src/core/FileFilterProxyModel.h
@@ -66,14 +75,14 @@ set(UI_SOURCES
     src/ui/SidebarWidget.cpp
     src/ui/SearchBarWidget.h
     src/ui/SearchBarWidget.cpp
+    src/ui/TransferPanel.h
+    src/ui/TransferPanel.cpp
     src/ui/ErrorBannerWidget.h
     src/ui/ErrorBannerWidget.cpp
     src/ui/TrashBarWidget.h
     src/ui/TrashBarWidget.cpp
     src/ui/ConflictResolutionDialog.h
     src/ui/ConflictResolutionDialog.cpp
-    src/ui/FileOperationProgressDialog.h
-    src/ui/FileOperationProgressDialog.cpp
     src/ui/FileInspectorWidget.h
     src/ui/FileInspectorWidget.cpp
     src/ui/QuickPreviewDialog.h
@@ -138,14 +147,16 @@ if (TARGET Qt6::WaylandClient)
     target_link_libraries(bitfm PRIVATE Qt6::WaylandClient)
 endif()
 
-# GUI regression test, built only on request: cmake --build build --target picker_test && build/picker_test
+# GUI regression tests, built only on request: cmake --build build --target picker_test && build/picker_test
 find_package(Qt6Test QUIET)
 if (TARGET Qt6::Test)
-    add_executable(picker_test EXCLUDE_FROM_ALL tests/picker_test.cpp ${CORE_SOURCES} ${UI_SOURCES} ${RESOURCES})
-    target_link_libraries(picker_test PRIVATE Qt6::Widgets Qt6::Concurrent Qt6::DBus Qt6::Svg Qt6::Test)
-    if (TARGET Qt6::WaylandClient)
-        target_link_libraries(picker_test PRIVATE Qt6::WaylandClient)
-    endif()
+    foreach(test picker_test features_test)
+        add_executable(${test} EXCLUDE_FROM_ALL tests/${test}.cpp ${CORE_SOURCES} ${UI_SOURCES} ${RESOURCES})
+        target_link_libraries(${test} PRIVATE Qt6::Widgets Qt6::Concurrent Qt6::DBus Qt6::Svg Qt6::Test)
+        if (TARGET Qt6::WaylandClient)
+            target_link_libraries(${test} PRIVATE Qt6::WaylandClient)
+        endif()
+    endforeach()
 endif()
 
 # Installation targets

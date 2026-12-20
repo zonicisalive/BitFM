@@ -85,11 +85,19 @@ namespace UserEnvironment {
         return target;
     }
 
+    // Terminals and "Copy as path" put quotes around a path; they are not part of it.
+    inline QString unquoted(const QString &text) {
+        const QString t = text.trimmed();
+        if (t.size() < 3 || t.front() != t.back() || (t.front() != '"' && t.front() != '\'')) return t;
+        const QString inner = t.mid(1, t.size() - 2);
+        return inner.startsWith('/') || inner.startsWith('~') || inner.startsWith("file://") ? inner : t;
+    }
+
     // Text typed into a location or search field that is meant as a place, not a name:
     // absolute, home-relative, explicitly relative, or a file:// URL. A lone "." does not count,
     // or a search for ".bashrc" would be taken over at its first character.
     inline bool looksLikePath(const QString &text) {
-        const QString t = text.trimmed();
+        const QString t = unquoted(text);
         return t.startsWith('/') || t.startsWith('~') || t.startsWith("file://")
             || t.startsWith("./") || t.startsWith("../");
     }
@@ -97,7 +105,7 @@ namespace UserEnvironment {
     // Resolves typed text to a clean absolute path: file:// URLs, "~", "~/x", "~user/x", and
     // paths relative to baseDir. Existence is left to the caller.
     inline QString resolveTypedPath(const QString &text, const QString &baseDir) {
-        QString p = text.trimmed();
+        QString p = unquoted(text);
         if (p.isEmpty()) return QString();
         if (p.startsWith("file://")) p = QUrl(p).toLocalFile();
         if (p.startsWith('~')) {
@@ -112,6 +120,14 @@ namespace UserEnvironment {
             p = slash < 0 ? home : home + p.mid(slash);
         } else if (!p.startsWith('/')) {
             p = QDir(baseDir).absoluteFilePath(p);
+        }
+        if (p.contains('\\') && !QFileInfo::exists(p)) {       // "my\ file", as a shell writes it
+            QString plain;
+            for (int i = 0; i < p.size(); ++i) {
+                if (p[i] == '\\' && i + 1 < p.size()) ++i;
+                plain += p[i];
+            }
+            if (QFileInfo::exists(plain)) p = plain;
         }
         return QDir::cleanPath(p);
     }

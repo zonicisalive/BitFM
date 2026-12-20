@@ -24,12 +24,12 @@ ErrorBannerWidget::ErrorBannerWidget(QWidget *parent)
     tf.setBold(true);
     tf.setPointSizeF(12.5);
     m_titleLabel->setFont(tf);
-    m_titleLabel->setStyleSheet(ThemeManager::css(QString("color: %1; background: transparent;").arg(ThemeManager::TEXT_PRIMARY)));
+    ThemeManager::styled(m_titleLabel, []() { return QString(QString("color: %1; background: transparent;").arg(ThemeManager::TEXT_PRIMARY)); });
     textLayout->addWidget(m_titleLabel);
 
     m_detailsLabel = new QLabel(this);
     m_detailsLabel->setWordWrap(true);
-    m_detailsLabel->setStyleSheet(ThemeManager::css(QString("color: %1; font-size: 12px; background: transparent;").arg(ThemeManager::TEXT_SECONDARY)));
+    ThemeManager::styled(m_detailsLabel, []() { return QString(QString("color: %1; font-size: 12px; background: transparent;").arg(ThemeManager::TEXT_SECONDARY)); });
     textLayout->addWidget(m_detailsLabel);
 
     mainLayout->addLayout(textLayout, 1);
@@ -37,10 +37,10 @@ ErrorBannerWidget::ErrorBannerWidget(QWidget *parent)
     m_closeBtn = new QToolButton(this);
     m_closeBtn->setText("✕");
     m_closeBtn->setToolTip(tr("Dismiss"));
-    m_closeBtn->setStyleSheet(ThemeManager::css(QString(
+    ThemeManager::styled(m_closeBtn, []() { return QString(QString(
         "QToolButton { border: none; color: %1; font-size: 14px; padding: 4px 6px; border-radius: 5px; background: transparent; }"
         "QToolButton:hover { background: %2; color: %3; }"
-    ).arg(ThemeManager::TEXT_SECONDARY, ThemeManager::ACCENT_SOFT, ThemeManager::TEXT_PRIMARY)));
+    ).arg(ThemeManager::TEXT_SECONDARY, ThemeManager::ACCENT_SOFT, ThemeManager::TEXT_PRIMARY)); });
     connect(m_closeBtn, &QToolButton::clicked, this, &ErrorBannerWidget::hideMessage);
     mainLayout->addWidget(m_closeBtn, 0, Qt::AlignTop);
 

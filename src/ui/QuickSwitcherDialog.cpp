@@ -46,8 +46,8 @@ void QuickSwitcherDialog::setupUi() {
     QHBoxLayout *searchLayout = new QHBoxLayout();
     searchLayout->setSpacing(8);
 
-    QLabel *searchIcon = new QLabel("🔍", card);
-    searchIcon->setStyleSheet(ThemeManager::css("font-size: 15px; background: transparent;"));
+    QLabel *searchIcon = new QLabel(card);
+    searchIcon->setPixmap(ThemeManager::tintedIcon("edit-find-symbolic", "edit-find", QColor(ThemeManager::ACCENT), 16));
     searchLayout->addWidget(searchIcon);
 
     m_searchEdit = new QLineEdit(card);
@@ -90,7 +90,7 @@ void QuickSwitcherDialog::setupUi() {
         "}"
         "QListWidget::item:selected {"
         "  background: %6;"
-        "  color: #ffffff;"
+        "  color: %7;"
         "  font-weight: 600;"
         "}"
     ).arg(ThemeManager::BG_BASE)
@@ -98,7 +98,8 @@ void QuickSwitcherDialog::setupUi() {
      .arg(ThemeManager::TEXT_PRIMARY)
      .arg(ThemeManager::BG_HOVER)
      .arg(ThemeManager::TEXT_PRIMARY)
-     .arg(ThemeManager::BG_SELECTION)));
+     .arg(ThemeManager::BG_SELECTION)
+     .arg(ThemeManager::ON_SELECTION)));
 
     connect(m_resultsList, &QListWidget::itemActivated, this, &QuickSwitcherDialog::onItemActivated);
     connect(m_resultsList, &QListWidget::itemClicked, this, &QuickSwitcherDialog::onItemActivated);

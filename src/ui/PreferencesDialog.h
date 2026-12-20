@@ -44,7 +44,7 @@ private:
     QVBoxLayout *m_rows;
 };
 
-// Single settings window: Appearance / Layout / Toolbar / Shortcuts.
+// Single settings window: Appearance / Layout / Toolbar / Shortcuts / Files / Actions.
 // Pages are built on first visit and the dialog is reused, so nothing is paid for until opened.
 class PreferencesDialog : public CardDialog {
     Q_OBJECT
@@ -57,6 +57,8 @@ private:
     QWidget* buildLayoutPage();
     QWidget* buildToolbarPage();
     QWidget* buildShortcutsPage();
+    QWidget* buildFilesPage();
+    QWidget* buildActionsPage();
     void showPage(int index);
     void applyStyle();
     void refreshAppearanceState();
@@ -64,7 +66,8 @@ private:
 
     QListWidget *m_nav = nullptr;
     QStackedWidget *m_stack = nullptr;
-    QWidget *m_pages[4] = { nullptr, nullptr, nullptr, nullptr };
+    static constexpr int kPages = 6;
+    QWidget *m_pages[kPages] = {};
 
     QList<ThemeCardWidget*> m_cards;
     QList<QToolButton*> m_accentSwatches;

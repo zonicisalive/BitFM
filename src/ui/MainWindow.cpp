@@ -15,16 +15,23 @@
 #include <QHBoxLayout>
 #include <QCloseEvent>
 #include <QProcess>
+#include <QApplication>
 #include <QCoreApplication>
+#include <utility>
 #include <unistd.h>
 #include <functional>
+#include "Archive.h"
 #include "FileOperations.h"
+#include "TransferPanel.h"
+#include <QMessageBox>
+#include <QPushButton>
 #include "UserEnvironment.h"
 #include "AboutDialog.h"
 #include "FilePropertiesDialog.h"
 #include "ConnectServerDialog.h"
 #include "PreferencesDialog.h"
 #include "ActionRegistry.h"
+#include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
 
@@ -76,7 +83,33 @@ MainWindow::MainWindow(QWidget *parent)
         update();
     });
 
+    if (m_keepsSession && AppSettings::instance().option("session/restore", true)) restoreSession();
     onPaneActivated(m_primaryPane);
+
+    JobQueue &queue = JobQueue::instance();
+    connect(&queue, &JobQueue::jobFinished, this, [this](FileJob *job) {
+        if (!job->result().message.isEmpty()) statusBar()->showMessage(job->result().message, 4000);
+    });
+    // Closed while work was going on: leave once it is done and no error is left to read.
+    connect(&queue, &JobQueue::idle, this, [this]() {
+        if (!std::exchange(m_finishing, false)) return;
+        QApplication::setQuitOnLastWindowClosed(true);
+        for (const QWidget *w : QApplication::topLevelWidgets()) if (w->isVisible()) return;
+        QCoreApplication::quit();
+    });
+}
+
+void MainWindow::restoreSession() {
+    const QSettings settings;
+    m_primaryPane->restoreTabs(settings.value("session/primary").toStringList(), settings.value("session/primaryTab").toInt());
+    if (!m_secondaryPane->isHidden())
+        m_secondaryPane->restoreTabs(settings.value("session/secondary").toStringList(), settings.value("session/secondaryTab").toInt());
+}
+
+// Shown again, for instance by "Show in Folder" from a browser, while finishing in the background.
+void MainWindow::showEvent(QShowEvent *event) {
+    if (std::exchange(m_finishing, false)) QApplication::setQuitOnLastWindowClosed(true);
+    QMainWindow::showEvent(event);
 }
 
 void MainWindow::setupUi() {
@@ -105,6 +138,7 @@ void MainWindow::setupUi() {
         else if (QFile::exists(argPath)) initialPath = QFileInfo(argPath).absolutePath();
         break;
     }
+    m_keepsSession = QCoreApplication::arguments().filter(QRegularExpression("^[^-]")).size() <= 1;   // the program's own name
     if (initialPath.isEmpty()) {
         QString lastDir = AppSettings::instance().lastDirectory();
         initialPath = (!lastDir.isEmpty() && QDir(lastDir).exists()) ? lastDir : UserEnvironment::realUserHome();
@@ -219,6 +253,10 @@ void MainWindow::setupUi() {
     }
 
     centralLayout->addWidget(m_mainSplitter, 1);
+    auto *transfers = new QHBoxLayout;
+    transfers->setContentsMargins(8, 0, 8, 4);
+    transfers->addWidget(new TransferPanel(centralContainer));
+    centralLayout->addLayout(transfers);
     setCentralWidget(centralContainer);
 
     // Status bar setup
@@ -227,27 +265,20 @@ void MainWindow::setupUi() {
     m_statusItemCount = new QLabel(this);
     bar->addWidget(m_statusItemCount, 1);
 
-    // Separator dot
-    QLabel *sep1 = new QLabel("·", this);
-    bar->addPermanentWidget(sep1);
-
     // Mini Disk Usage Bar
     m_diskUsageBar = new QProgressBar(this);
     m_diskUsageBar->setRange(0, 100);
     m_diskUsageBar->setValue(0);
-    m_diskUsageBar->setFixedSize(68, 7);
+    m_diskUsageBar->setFixedSize(68, 6);
     m_diskUsageBar->setTextVisible(false);
     bar->addPermanentWidget(m_diskUsageBar);
 
     m_statusDiskSpace = new QLabel(this);
     bar->addPermanentWidget(m_statusDiskSpace);
 
-    // Separator dot
-    QLabel *sep2 = new QLabel("·", this);
-    bar->addPermanentWidget(sep2);
-
     // Zoom Slider label
-    QLabel *zoomLabel = new QLabel("  ⊞", this);
+    auto *zoomLabel = new QLabel(this);
+    zoomLabel->setContentsMargins(16, 0, 0, 0);
     bar->addPermanentWidget(zoomLabel);
 
     m_zoomSlider = new QSlider(Qt::Horizontal, this);
@@ -261,30 +292,25 @@ void MainWindow::setupUi() {
     spacer->setStyleSheet(ThemeManager::css("background: transparent;"));
     bar->addPermanentWidget(spacer);
 
-    auto updateStatusBarStyles = [this, sep1, sep2, zoomLabel]() {
+    auto updateStatusBarStyles = [this, zoomLabel]() {
         m_diskUsageBar->setStyleSheet(ThemeManager::css(QString(
             "QProgressBar {"
             "  border: none;"
-            "  border-radius: 3.5px;"
+            "  border-radius: 3px /*fixed*/;"
             "  background: %1;"
             "}"
             "QProgressBar::chunk {"
             "  background: %2;"
-            "  border-radius: 3.5px;"
+            "  border-radius: 3px /*fixed*/;"
             "}"
         ).arg(ThemeManager::BG_OVERLAY, ThemeManager::ACCENT)));
 
-        m_statusItemCount->setStyleSheet(ThemeManager::css(QString("color: %1; font-size: 12px; background: transparent;")
+        m_statusItemCount->setStyleSheet(ThemeManager::css(QString("color: %1; font-size: 12px; background: transparent; padding-left: 12px;")
             .arg(ThemeManager::TEXT_SECONDARY)));
         m_statusDiskSpace->setStyleSheet(ThemeManager::css(QString("color: %1; font-size: 12px; background: transparent; padding-left: 6px;")
             .arg(ThemeManager::TEXT_SECONDARY)));
 
-        sep1->setStyleSheet(ThemeManager::css(QString("color: %1; font-size: 14px; background: transparent; padding: 0 6px;")
-            .arg(ThemeManager::TEXT_MUTED)));
-        sep2->setStyleSheet(ThemeManager::css(QString("color: %1; font-size: 14px; background: transparent; padding: 0 6px;")
-            .arg(ThemeManager::TEXT_MUTED)));
-        zoomLabel->setStyleSheet(ThemeManager::css(QString("color: %1; font-size: 13px; background: transparent;")
-            .arg(ThemeManager::TEXT_MUTED)));
+        zoomLabel->setPixmap(ThemeManager::tintedIcon("view-grid-symbolic", "view-grid", QColor(ThemeManager::TEXT_MUTED), 14));
 
         m_zoomSlider->setStyleSheet(ThemeManager::css(QString(
             "QSlider { background: transparent; }"
@@ -319,6 +345,8 @@ void MainWindow::setupUi() {
         if (m_activePane == m_secondaryPane) onActivePanePathChanged(path);
     });
 
+    for (PaneWidget *pane : { m_primaryPane, m_secondaryPane })
+        connect(pane, &PaneWidget::contentsLoaded, this, [this, pane]() { if (pane == activePane()) updateStatusBar(); });
     connect(m_primaryPane, &PaneWidget::fileSelectionChanged, this, [this](const QStringList &selected) {
         if (m_activePane == m_primaryPane) onActivePaneSelectionChanged(selected);
     });
@@ -423,27 +451,24 @@ void MainWindow::setupActions() {
     connect(A("file.copy"),         &QAction::triggered, this, withView([](FileViewWidget *v) { v->onCopyAction(); }));
     connect(A("file.paste"),        &QAction::triggered, this, withView([](FileViewWidget *v) { v->onPasteAction(); }));
     connect(A("file.select_all"),   &QAction::triggered, this, withView([](FileViewWidget *v) { v->selectAll(); }));
-    // Undo puts the last move, rename or trashing back; the action follows the stack.
+    // Undo puts the last move, rename or trashing back, redo does it again; both follow their stacks.
     {
-        QAction *undoAct = A("file.undo");
-        auto syncUndo = [undoAct]() {
-            UndoManager &mgr = UndoManager::instance();
+        QAction *undoAct = A("file.undo"), *redoAct = A("file.redo");
+        auto sync = [undoAct, redoAct]() {
+            const UndoManager &mgr = UndoManager::instance();
             undoAct->setEnabled(mgr.canUndo());
-            undoAct->setToolTip(mgr.canUndo() ? tr("Undo the %1").arg(mgr.nextDescription()) : tr("Nothing to undo"));
+            undoAct->setToolTip(mgr.canUndo() ? tr("Undo the %1").arg(mgr.undoDescription()) : tr("Nothing to undo"));
+            redoAct->setEnabled(mgr.canRedo());
+            redoAct->setToolTip(mgr.canRedo() ? tr("Redo the %1").arg(mgr.redoDescription()) : tr("Nothing to redo"));
         };
-        syncUndo();
-        connect(&UndoManager::instance(), &UndoManager::changed, this, syncUndo);
-        connect(undoAct, &QAction::triggered, this, [this, syncUndo]() {
-            QString err;
-            const QStringList touched = UndoManager::instance().undo(this, &err);
-            if (touched.isEmpty()) {
-                statusBar()->showMessage(err.isEmpty() ? tr("Nothing to undo") : err, 4000);
-            } else {
-                for (DirectoryViewTab *tab : findChildren<DirectoryViewTab*>()) tab->refresh();
-                statusBar()->showMessage(tr("Undone"), 3000);
-            }
-            syncUndo();
-        });
+        sync();
+        connect(&UndoManager::instance(), &UndoManager::changed, this, sync);
+        auto done = [this](const QString &message) {
+            for (DirectoryViewTab *tab : findChildren<DirectoryViewTab*>()) tab->refresh();
+            statusBar()->showMessage(message, 4000);
+        };
+        connect(undoAct, &QAction::triggered, this, [this, done]() { UndoManager::instance().undo(this, done); });
+        connect(redoAct, &QAction::triggered, this, [this, done]() { UndoManager::instance().redo(this, done); });
     }
     connect(A("file.invert"),       &QAction::triggered, this, withView([](FileViewWidget *v) { v->invertSelection(); }));
     connect(A("file.select_pattern"), &QAction::triggered, this, withView([](FileViewWidget *v) { v->onSelectPatternAction(); }));
@@ -455,7 +480,10 @@ void MainWindow::setupActions() {
     connect(A("file.delete"),       &QAction::triggered, this, withView([](FileViewWidget *v) { v->onDeletePermanentlyAction(); }));
     connect(A("file.properties"),   &QAction::triggered, this, withTab([this](DirectoryViewTab *t) {
         QStringList sel = t->selectedPaths();
-        FilePropertiesDialog dlg(sel.isEmpty() ? t->currentPath() : sel.first(), this);
+        QString target = sel.isEmpty() ? t->currentPath() : sel.first(), archive;
+        if (Archive::splitPath(target, &archive)) target = archive;
+        if (!target.startsWith('/')) return;
+        FilePropertiesDialog dlg(target, this);
         dlg.exec();
     }));
     connect(A("file.preview"),       &QAction::triggered, this, &MainWindow::quickPreviewSelectedItem);
@@ -483,15 +511,15 @@ void MainWindow::setupActions() {
         QAction *cycle = A("view.cycle");
         if (m == static_cast<int>(ViewMode::IconGrid)) {
             A("view.grid")->setChecked(true);
-            cycle->setIcon(QIcon::fromTheme("view-grid", QIcon::fromTheme("view-list-icons")));
+            cycle->setIcon(ThemeManager::glyph("view-grid", "view-list-icons"));
             cycle->setToolTip(tr("Grid View (click to switch to List)"));
         } else if (m == static_cast<int>(ViewMode::Compact)) {
             A("view.compact")->setChecked(true);
-            cycle->setIcon(QIcon::fromTheme("view-list-compact", QIcon::fromTheme("view-list-details")));
+            cycle->setIcon(ThemeManager::glyph("view-list-compact", "view-list-details"));
             cycle->setToolTip(tr("Compact View (click to switch to Grid)"));
         } else {
             A("view.list")->setChecked(true);
-            cycle->setIcon(QIcon::fromTheme("view-list-details", QIcon::fromTheme("view-list")));
+            cycle->setIcon(ThemeManager::glyph("view-list-details", "view-list"));
             cycle->setToolTip(tr("List View (click to switch to Compact)"));
         }
     };
@@ -545,6 +573,7 @@ void MainWindow::buildMenus() {
     editMenu->addAction(A("file.invert"));
     editMenu->addSeparator();
     editMenu->addAction(A("file.undo"));
+    editMenu->addAction(A("file.redo"));
     editMenu->addSeparator();
     editMenu->addAction(A("file.copy_path"));
     for (const char *id : { "file.duplicate", "file.rename", "file.batch_rename", "file.trash", "file.delete" }) editMenu->addAction(A(id));
@@ -558,7 +587,7 @@ void MainWindow::buildMenus() {
     for (const char *id : { "view.grid", "view.list", "view.compact" }) viewMenu->addAction(A(id));
     viewMenu->addSeparator();
 
-    QMenu *arrangeMenu = viewMenu->addMenu(QIcon::fromTheme("view-sort-ascending"), tr("Arrange Items"));
+    QMenu *arrangeMenu = viewMenu->addMenu(ThemeManager::glyph("view-sort-ascending"), tr("Arrange Items"));
     auto *sortGroup = new QActionGroup(arrangeMenu);
     struct SortCol { const char *text; int col; };
     for (const SortCol &sc : { SortCol{ QT_TR_NOOP("By Name"), 0 }, SortCol{ QT_TR_NOOP("By Size"), 1 },
@@ -583,6 +612,22 @@ void MainWindow::buildMenus() {
     foldersFirst->setChecked(AppSettings::instance().foldersFirst());
     connect(foldersFirst, &QAction::toggled, this, [](bool on) { AppSettings::instance().setFoldersFirst(on); });
 
+    arrangeMenu->addSeparator();
+    auto *groupGroup = new QActionGroup(arrangeMenu);
+    const QStringList groupNames { tr("No Groups"), tr("Group by Type"), tr("Group by Date") };
+    for (int mode = 0; mode < groupNames.size(); ++mode) {
+        QAction *a = arrangeMenu->addAction(groupNames[mode]);
+        a->setCheckable(true);
+        a->setChecked(AppSettings::instance().groupBy() == mode);
+        groupGroup->addAction(a);
+        connect(a, &QAction::triggered, this, [mode]() { AppSettings::instance().setGroupBy(mode); });
+        connect(&AppSettings::instance(), &AppSettings::groupByChanged, a, [a, mode](int now) { a->setChecked(now == mode); });
+    }
+
+    QAction *folderSizes = viewMenu->addAction(tr("Folder Sizes in List View"));
+    folderSizes->setCheckable(true);
+    folderSizes->setChecked(AppSettings::instance().option("view/folderSizes", true));
+    connect(folderSizes, &QAction::toggled, this, [](bool on) { AppSettings::instance().setOption("view/folderSizes", on); });
     viewMenu->addAction(A("view.hidden"));
     viewMenu->addSeparator();
     for (const char *id : { "view.zoom_in", "view.zoom_out", "view.zoom_reset" }) viewMenu->addAction(A(id));
@@ -593,7 +638,7 @@ void MainWindow::buildMenus() {
     viewMenu->addAction(A("view.statusbar"));
     viewMenu->addSeparator();
 
-    QMenu *themeMenu = viewMenu->addMenu(QIcon::fromTheme("preferences-desktop-theme"), tr("Theme"));
+    QMenu *themeMenu = viewMenu->addMenu(ThemeManager::glyph("preferences-desktop-theme"), tr("Theme"));
     auto *themeGroup = new QActionGroup(themeMenu);
     QAction *actExtSync = themeMenu->addAction(tr("Sync Custom / External Theme"));
     actExtSync->setCheckable(true);
@@ -617,7 +662,7 @@ void MainWindow::buildMenus() {
     for (const char *id : { "nav.back", "nav.forward", "nav.up", "nav.home" }) goMenu->addAction(A(id));
     goMenu->addSeparator();
     auto addPlace = [this, goMenu](const QString &name, const QString &path, const QString &icon) {
-        QAction *act = goMenu->addAction(QIcon::fromTheme(icon, QIcon::fromTheme("folder")), name);
+        QAction *act = goMenu->addAction(ThemeManager::glyph(icon, "folder"), name);
         connect(act, &QAction::triggered, this, [this, path]() { navigateActivePane(path); });
     };
     addPlace(tr("Desktop"),   UserEnvironment::userPlacePath(QStandardPaths::DesktopLocation, "Desktop"),     "user-desktop");
@@ -646,7 +691,7 @@ void MainWindow::buildMenus() {
         for (const QString &bPath : bookmarks) {
             QString name = QFileInfo(bPath).fileName();
             if (name.isEmpty()) name = bPath;
-            QAction *bAct = bmMenu->addAction(QIcon::fromTheme("folder-bookmark", QIcon::fromTheme("folder")), name);
+            QAction *bAct = bmMenu->addAction(ThemeManager::glyph("folder-bookmark", "folder"), name);
             connect(bAct, &QAction::triggered, this, [this, bPath]() { navigateActivePane(bPath); });
         }
     });
@@ -662,7 +707,7 @@ void MainWindow::buildMenus() {
     const char *menuIcons[] = { "folder", "edit-paste", "view-list-details", "go-jump", "bookmarks" };
     int mi = 0;
     for (QMenu *m : { fileMenu, editMenu, viewMenu, goMenu, bmMenu }) {
-        m->setIcon(QIcon::fromTheme(menuIcons[mi++], QIcon::fromTheme("folder")));
+        m->setIcon(ThemeManager::glyph(menuIcons[mi++], "folder"));
         m_appMenu->addMenu(m);
     }
     m_appMenu->addSeparator();
@@ -782,9 +827,9 @@ void MainWindow::updateStatusBar() {
             .arg(FileItem::formatFileSize(totalBytes)));
     } else {
         qint64 selBytes = 0;
+        const FileSystemModel *model = tab->fileModel();
         for (const QString &p : selected) {
-            const QFileInfo fi(p);
-            if (!fi.isDir()) selBytes += fi.size();   // a folder's own inode size means nothing to the user
+            if (const FileItem *item = model->itemAt(model->findRowByPath(p))) selBytes += item->effectiveSize();
         }
         m_statusItemCount->setText(tr("%1 of %2 items selected · %3")
             .arg(selected.size())
@@ -793,7 +838,9 @@ void MainWindow::updateStatusBar() {
     }
 
     // Disk space info for active drive
-    QStorageInfo storage(activePane()->currentPath());
+    QString where = activePane()->currentPath(), archive;
+    if (Archive::splitPath(where, &archive)) where = archive;
+    QStorageInfo storage(where);
     if (storage.isValid() && storage.isReady()) {
         qint64 total = storage.bytesTotal();
         qint64 free = storage.bytesAvailable();
@@ -919,14 +966,15 @@ void MainWindow::quickPreviewSelectedItem() {
     QStringList selected = activePane()->currentTab()->selectedPaths();
     if (selected.isEmpty()) return;
 
-    if (!m_quickPreviewDialog) {
-        m_quickPreviewDialog = new QuickPreviewDialog(this);
-    }
-
-    m_quickPreviewDialog->previewFile(selected.first());
-    m_quickPreviewDialog->show();
-    m_quickPreviewDialog->raise();
-    m_quickPreviewDialog->activateWindow();
+    auto preview = [this](const QStringList &files) {
+        if (!m_quickPreviewDialog) m_quickPreviewDialog = new QuickPreviewDialog(this);
+        m_quickPreviewDialog->previewFile(files.first());
+        m_quickPreviewDialog->show();
+        m_quickPreviewDialog->raise();
+        m_quickPreviewDialog->activateWindow();
+    };
+    if (Archive::isPath(selected.first())) activePane()->currentTab()->fileView()->withRealFiles({ selected.first() }, preview);
+    else preview(selected);
 }
 
 void MainWindow::addNewTab() {
@@ -1017,11 +1065,11 @@ void MainWindow::copyToOtherPane() {
     }
 
     QString destDir = otherPane()->currentPath();
-    FileOperations ops;
-    if (ops.copyFiles(selected, destDir, this)) {
-        if (otherPane()->currentTab()) otherPane()->currentTab()->refresh();
-        statusBar()->showMessage(tr("Copied %1 items to other pane").arg(selected.size()), 3000);
+    if (!destDir.startsWith('/') || !selected.first().startsWith('/')) {
+        statusBar()->showMessage(tr("Both panes need to show a real folder"), 3000);
+        return;
     }
+    FileOperations().copyFiles(selected, destDir, this);
 }
 
 void MainWindow::moveToOtherPane() {
@@ -1034,15 +1082,36 @@ void MainWindow::moveToOtherPane() {
     }
 
     QString destDir = otherPane()->currentPath();
-    FileOperations ops;
-    if (ops.moveFiles(selected, destDir, this)) {
-        activePane()->currentTab()->refresh();
-        if (otherPane()->currentTab()) otherPane()->currentTab()->refresh();
-        statusBar()->showMessage(tr("Moved %1 items to other pane").arg(selected.size()), 3000);
+    if (!destDir.startsWith('/') || !selected.first().startsWith('/')) {
+        statusBar()->showMessage(tr("Both panes need to show a real folder"), 3000);
+        return;
     }
+    FileOperations().moveFiles(selected, destDir, this);
 }
 
 void MainWindow::closeEvent(QCloseEvent *event) {
+    JobQueue &queue = JobQueue::instance();
+    const bool lastWindow = QApplication::quitOnLastWindowClosed();     // otherwise the process stays, and so does the work
+    bool background = false;
+    if (queue.isBusy() && isVisible() && lastWindow) {
+        QMessageBox box(QMessageBox::Question, tr("Still Working"),
+                        tr("%n file operation(s) are not finished yet.", "", queue.jobs().size()), QMessageBox::NoButton, this);
+        QPushButton *finish = box.addButton(tr("Finish in Background"), QMessageBox::AcceptRole);
+        QPushButton *stop = box.addButton(tr("Stop and Close"), QMessageBox::DestructiveRole);
+        box.addButton(QMessageBox::Cancel);
+        box.setDefaultButton(finish);
+        box.exec();
+        if (box.clickedButton() != finish && box.clickedButton() != stop) { event->ignore(); return; }
+        background = box.clickedButton() == finish && queue.isBusy();
+    }
+
+    if (m_keepsSession) {
+        QSettings settings;
+        settings.setValue("session/primary", m_primaryPane->tabPaths());
+        settings.setValue("session/primaryTab", m_primaryPane->currentIndex());
+        settings.setValue("session/secondary", m_secondaryPane->tabPaths());
+        settings.setValue("session/secondaryTab", m_secondaryPane->currentIndex());
+    }
     AppSettings::instance().setWindowGeometry(saveGeometry());
     AppSettings::instance().setWindowState(saveState());
     AppSettings::instance().setMainSplitterSizes(m_mainSplitter->sizes());
@@ -1054,7 +1123,14 @@ void MainWindow::closeEvent(QCloseEvent *event) {
         if (m_primaryPane->currentTab()->fileView()) {
             AppSettings::instance().setViewMode(static_cast<int>(m_primaryPane->currentTab()->fileView()->viewMode()));
         }
-        AppSettings::instance().setLastDirectory(m_primaryPane->currentTab()->currentPath());
+        AppSettings::instance().setLastDirectory(m_primaryPane->tabPaths().value(m_primaryPane->currentIndex()));
+    }
+    if (background) {
+        QApplication::setQuitOnLastWindowClosed(false);
+        event->ignore();
+        hide();
+        m_finishing = true;
+        return;
     }
     QMainWindow::closeEvent(event);
 }

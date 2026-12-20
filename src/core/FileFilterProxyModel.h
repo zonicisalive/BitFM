@@ -23,15 +23,20 @@ public:
     QString fileTypeFilter() const;
 
     int matchCount() const;
+    QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
+
+    // The model sorts, groups and nests; this only hides rows.
+    void sort(int column, Qt::SortOrder order = Qt::AscendingOrder) override;
 
 signals:
     void filterChanged(int matchingCount, int totalCount);
 
 protected:
     bool filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent) const override;
-    bool lessThan(const QModelIndex &source_left, const QModelIndex &source_right) const override;
 
 private:
+    bool accepts(const QModelIndex &index) const;
+
     QString m_searchPattern;
     bool m_isRegex = false;
     bool m_directoriesOnly = false;

@@ -26,6 +26,8 @@ public:
     // Opens the editor holding text the user already started typing elsewhere (search, "/" or "~").
     void editPath(const QString &text);
     void activateBreadcrumbMode();
+    // True when text was just pasted whole and is a place that exists: that can open without Enter.
+    static bool isPastedLocation(const QString &text);
     void setErrorStyle(bool isError);
 
     QSize sizeHint() const override;
@@ -52,7 +54,7 @@ private slots:
 
 private:
     struct Crumb { QString label; QString path; };
-    QList<Crumb> crumbsForPath() const;
+    QList<Crumb> crumbsFor(const QString &path) const;
     void rebuildBreadcrumbs();
     QToolButton* makeCrumb(const Crumb &c, bool last);
     QToolButton* crumbAt(const QPoint &pos) const;

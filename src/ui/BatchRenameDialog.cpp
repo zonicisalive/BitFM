@@ -53,7 +53,7 @@ void BatchRenameDialog::setupUi() {
     findRow2->addWidget(m_caseSensitiveCheck);
     findRow2->addStretch();
     findLayout->addLayout(findRow2);
-    m_modeTabs->addTab(findTab, tr("Find & Replace"));
+    m_modeTabs->addTab(findTab, tr("Find && Replace"));
 
     // Tab 2: Add Prefix / Suffix
     QWidget *affixTab = new QWidget();
@@ -109,6 +109,7 @@ void BatchRenameDialog::setupUi() {
 
     // 2. Preview Table
     m_previewTable = new QTableWidget(this);
+    m_previewTable->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     m_previewTable->setColumnCount(3);
     m_previewTable->setHorizontalHeaderLabels({ tr("Original Name"), tr("New Name"), tr("Status") });
     m_previewTable->horizontalHeader()->setStretchLastSection(false);
@@ -132,14 +133,15 @@ void BatchRenameDialog::setupUi() {
     footerLayout->addWidget(m_statusLabel, 1);
 
     m_cancelBtn = new QPushButton(tr("Cancel"), this);
+    m_cancelBtn->setProperty("class", "outline");
     connect(m_cancelBtn, &QPushButton::clicked, this, &BatchRenameDialog::reject);
     footerLayout->addWidget(m_cancelBtn);
 
     m_renameBtn = new QPushButton(tr("Rename Files"), this);
     m_renameBtn->setStyleSheet(ThemeManager::css(QString(
-        "QPushButton { background: %1; color: #1e1e2e; font-weight: 600; border-radius: 6px; padding: 6px 16px; }"
+        "QPushButton { background: %1; color: %3; font-weight: 600; border-radius: 6px; padding: 6px 16px; }"
         "QPushButton:hover { background: %2; }"
-    ).arg(ThemeManager::ACCENT).arg(ThemeManager::ACCENT_PRESS)));
+    ).arg(ThemeManager::ACCENT, ThemeManager::ACCENT_PRESS, ThemeManager::ON_ACCENT)));
     connect(m_renameBtn, &QPushButton::clicked, this, &BatchRenameDialog::applyRename);
     footerLayout->addWidget(m_renameBtn);
 
@@ -242,18 +244,18 @@ void BatchRenameDialog::updatePreview() {
         bool clashesOutsideBatch = newName != origName && QFileInfo::exists(targetPath) && !m_originalPaths.contains(targetPath);
         if (seenNewNames.contains(newName)) {
             itemStatus->setText(tr("Duplicate Name"));
-            itemStatus->setForeground(QColor("#f38ba8")); // danger
+            itemStatus->setForeground(QColor(ThemeManager::DANGER)); // danger
             hasConflicts = true;
         } else if (clashesOutsideBatch) {
             itemStatus->setText(tr("Already Exists"));
-            itemStatus->setForeground(QColor("#f38ba8"));
+            itemStatus->setForeground(QColor(ThemeManager::DANGER));
             hasConflicts = true;
         } else if (newName != origName) {
             itemStatus->setText(tr("Renamed"));
-            itemStatus->setForeground(QColor("#a6e3a1")); // success
+            itemStatus->setForeground(QColor(ThemeManager::SUCCESS)); // success
         } else {
             itemStatus->setText(tr("Unchanged"));
-            itemStatus->setForeground(QColor("#a6adc8"));
+            itemStatus->setForeground(QColor(ThemeManager::TEXT_SECONDARY));
         }
 
         seenNewNames.insert(newName);
@@ -265,7 +267,7 @@ void BatchRenameDialog::updatePreview() {
 
     m_renameBtn->setEnabled(!hasConflicts && changedCount > 0);
     if (hasConflicts) {
-        m_statusLabel->setText(tr("<font color='#f38ba8'>⚠️ Conflict detected: a target name is duplicated or already exists.</font>"));
+        m_statusLabel->setText(QString("<font color='%1'>%2</font>").arg(ThemeManager::DANGER, tr("Conflict detected: a target name is duplicated or already exists.")));
     } else {
         m_statusLabel->setText(tr("%1 of %2 files will be renamed.").arg(changedCount).arg(m_originalPaths.size()));
     }

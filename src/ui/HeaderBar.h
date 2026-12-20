@@ -42,6 +42,7 @@ protected:
 private:
     void rebuildToolbar();
     void applyStyle();
+    static void sizeButton(QToolButton *b);
     QToolButton* makeNavButton(const QString &icon, const QString &tip);
 
     bool m_primary;

@@ -107,9 +107,9 @@ void AboutDialog::setupUi() {
         "}"
         "QPushButton:hover {"
         "  background-color: %3;"
-        "  color: #ffffff;"
+        "  color: %4;"
         "}"
-    ).arg(ThemeManager::BG_SURFACE, ThemeManager::TEXT_SECONDARY, ThemeManager::BG_HOVER)));
+    ).arg(ThemeManager::BG_SURFACE, ThemeManager::TEXT_SECONDARY, ThemeManager::BG_HOVER, ThemeManager::TEXT_PRIMARY)));
     connect(closeBtn, &QPushButton::clicked, this, &QDialog::accept);
     topLayout->addWidget(closeBtn);
 
@@ -139,10 +139,10 @@ void AboutDialog::switchTab(int index) {
         "  border-radius: 6px;"
         "  font-weight: 700;"
         "  font-size: 12px;"
-        "  color: #ffffff;"
+        "  color: %2;"
         "  background-color: %1;"
         "}"
-    ).arg(ThemeManager::BG_OVERLAY);
+    ).arg(ThemeManager::BG_OVERLAY, ThemeManager::TEXT_PRIMARY);
 
     QString inactiveStyle = QString(
         "QPushButton {"
@@ -199,8 +199,8 @@ QWidget* AboutDialog::createAboutTab() {
     layout->addWidget(descLabel);
 
     // Website Link
-    QLabel *linkBtn = new QLabel(
-        "<a href='https://github.com/zonicisalive/BitFM' style='color: #89b4fa; text-decoration: underline; font-weight: 600; font-size: 13px;'>Website (GitHub)</a>", tab);
+    QLabel *linkBtn = new QLabel(QString(
+        "<a href='https://github.com/zonicisalive/BitFM' style='color: %1; text-decoration: underline; font-weight: 600; font-size: 13px;'>Website (GitHub)</a>").arg(ThemeManager::ACCENT), tab);
     linkBtn->setOpenExternalLinks(true);
     linkBtn->setAlignment(Qt::AlignCenter);
     linkBtn->setCursor(Qt::PointingHandCursor);
@@ -209,9 +209,9 @@ QWidget* AboutDialog::createAboutTab() {
     layout->addSpacing(6);
 
     // Copyright
-    QLabel *copyrightLabel = new QLabel(
+    QLabel *copyrightLabel = new QLabel(QString(
         "Copyright © 2026 <b>Zonic</b><br/>"
-        "<a href='https://github.com/zonicisalive/BitFM' style='color: #89b4fa; text-decoration: none; font-size: 11px;'>https://github.com/zonicisalive/BitFM</a>", tab);
+        "<a href='https://github.com/zonicisalive/BitFM' style='color: %1; text-decoration: none; font-size: 11px;'>https://github.com/zonicisalive/BitFM</a>").arg(ThemeManager::ACCENT), tab);
     copyrightLabel->setOpenExternalLinks(true);
     copyrightLabel->setAlignment(Qt::AlignCenter);
     copyrightLabel->setStyleSheet(ThemeManager::css(QString("font-size: 11px; color: %1;").arg(ThemeManager::TEXT_MUTED)));
@@ -230,9 +230,9 @@ QWidget* AboutDialog::createCreditsTab() {
     heading->setStyleSheet(ThemeManager::css(QString("font-size: 14px; font-weight: bold; color: %1;").arg(ThemeManager::TEXT_PRIMARY)));
     layout->addWidget(heading);
 
-    QLabel *author = new QLabel(
+    QLabel *author = new QLabel(QString(
         "<b>Zonic</b> — Lead Developer & Architect<br/>"
-        "<a href='https://github.com/zonicisalive/BitFM' style='color: #89b4fa; text-decoration: underline;'>https://github.com/zonicisalive/BitFM</a>", tab);
+        "<a href='https://github.com/zonicisalive/BitFM' style='color: %1; text-decoration: underline;'>https://github.com/zonicisalive/BitFM</a>").arg(ThemeManager::ACCENT), tab);
     author->setOpenExternalLinks(true);
     author->setStyleSheet(ThemeManager::css(QString("font-size: 12px; color: %1;").arg(ThemeManager::TEXT_SECONDARY)));
     layout->addWidget(author);

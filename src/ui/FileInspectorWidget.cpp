@@ -114,13 +114,13 @@ void FileInspectorWidget::setupUi() {
     // Actions: two pills side by side.
     QHBoxLayout *actionsLayout = new QHBoxLayout();
     actionsLayout->setSpacing(8);
-    m_openBtn = new QPushButton(QIcon::fromTheme("document-open"), tr("Open"), content);
+    m_openBtn = new QPushButton(ThemeManager::glyph("document-open"), tr("Open"), content);
     m_openBtn->setObjectName("InspectorPill");
     connect(m_openBtn, &QPushButton::clicked, this, [this]() {
         if (!m_currentFilePath.isEmpty()) AppLauncher::instance().openPath(m_currentFilePath);
     });
     actionsLayout->addWidget(m_openBtn);
-    m_copyPathBtn = new QPushButton(QIcon::fromTheme("edit-copy"), tr("Copy Path"), content);
+    m_copyPathBtn = new QPushButton(ThemeManager::glyph("edit-copy"), tr("Copy Path"), content);
     m_copyPathBtn->setObjectName("InspectorPill");
     connect(m_copyPathBtn, &QPushButton::clicked, this, &FileInspectorWidget::onCopyPathClicked);
     actionsLayout->addWidget(m_copyPathBtn);
@@ -152,7 +152,7 @@ void FileInspectorWidget::setupUi() {
     }
     layout->addWidget(details);
 
-    m_sha256Btn = new QPushButton(QIcon::fromTheme("security-high", QIcon::fromTheme("dialog-information")), tr("Compute SHA-256"), content);
+    m_sha256Btn = new QPushButton(ThemeManager::glyph("security-high", "dialog-information"), tr("Compute SHA-256"), content);
     m_sha256Btn->setObjectName("InspectorLink");
     m_sha256Btn->setCursor(Qt::PointingHandCursor);
     connect(m_sha256Btn, &QPushButton::clicked, this, &FileInspectorWidget::onCalculateSha256Clicked);
@@ -276,7 +276,7 @@ void FileInspectorWidget::applyStyles() {
         "#InspectorKey { color: %5; font-size: 12px; padding: 7px 0; background: transparent; }"
         "#InspectorValue { color: %3; font-size: 12px; padding: 7px 0; background: transparent; }"
         "#InspectorSnippet { background-color: %1; border: 1px solid %2; border-radius: %6px; padding: 10px; color: %4; }"
-        "#InspectorPill { background-color: %8; border: 1px solid %2; border-radius: 15px; padding: 6px 12px; color: %3; font-weight: 500; }"
+        "#InspectorPill { background-color: %8; border: 1px solid %2; border-radius: 8px; padding: 6px 12px; color: %3; font-weight: 500; }"
         "#InspectorPill:hover { background-color: %7; border-color: %9; }"
         "#InspectorPill:pressed { background-color: %10; }"
         "#InspectorPill:disabled { color: %5; }"

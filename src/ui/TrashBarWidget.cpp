@@ -36,14 +36,14 @@ TrashBarWidget::TrashBarWidget(QWidget *parent)
             "  border-color: %7;"
             "}"
             "QPushButton#deleteBtn:hover {"
-            "  background-color: #3b1b1b;"
-            "  border-color: #ff5555;"
-            "  color: #ff7b7b;"
+            "  background-color: %8;"
+            "  border-color: %9;"
+            "  color: %9;"
             "}"
             "QPushButton#emptyBtn:hover {"
-            "  background-color: #3b1b1b;"
-            "  border-color: #ff5555;"
-            "  color: #ff7b7b;"
+            "  background-color: %8;"
+            "  border-color: %9;"
+            "  color: %9;"
             "}"
             "QPushButton:disabled {"
             "  color: %4;"
@@ -57,7 +57,8 @@ TrashBarWidget::TrashBarWidget(QWidget *parent)
         .arg(ThemeManager::TEXT_MUTED)
         .arg(ThemeManager::BG_OVERLAY)
         .arg(ThemeManager::ACCENT_SOFT)
-        .arg(ThemeManager::ACCENT)));
+        .arg(ThemeManager::ACCENT)
+        .arg(ThemeManager::hexToRgba(ThemeManager::DANGER, 0.14), ThemeManager::DANGER)));
     };
 
     updateStyles();
@@ -82,16 +83,16 @@ TrashBarWidget::TrashBarWidget(QWidget *parent)
 
     layout->addStretch(1);
 
-    m_restoreBtn = new QPushButton(QIcon::fromTheme("edit-undo", QIcon::fromTheme("document-revert")), tr("Restore"), this);
+    m_restoreBtn = new QPushButton(ThemeManager::glyph("edit-undo", "document-revert"), tr("Restore"), this);
     m_restoreBtn->setToolTip(tr("Restore selected items (or all items) to their original locations"));
     layout->addWidget(m_restoreBtn);
 
-    m_deleteBtn = new QPushButton(QIcon::fromTheme("edit-delete", QIcon::fromTheme("process-stop")), tr("Delete"), this);
+    m_deleteBtn = new QPushButton(ThemeManager::glyph("edit-delete", "process-stop"), tr("Delete"), this);
     m_deleteBtn->setObjectName("deleteBtn");
     m_deleteBtn->setToolTip(tr("Permanently delete selected items from Trash"));
     layout->addWidget(m_deleteBtn);
 
-    m_emptyBtn = new QPushButton(QIcon::fromTheme("user-trash"), tr("Empty Trash"), this);
+    m_emptyBtn = new QPushButton(ThemeManager::glyph("user-trash"), tr("Empty Trash"), this);
     m_emptyBtn->setObjectName("emptyBtn");
     m_emptyBtn->setToolTip(tr("Permanently delete all items in Trash"));
     layout->addWidget(m_emptyBtn);

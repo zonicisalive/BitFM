@@ -1,3 +1,4 @@
+#include "ThemeManager.h"
 #include "ActionRegistry.h"
 #include <QSettings>
 #include <QIcon>
@@ -16,7 +17,7 @@ static const ActionRegistry::Spec kSpecs[] = {
     { "nav.connect",       QT_TR_NOOP("Connect to Server"),        "network-server",       "",                QT_TR_NOOP("Navigate"), false },
 
     { "tab.new",           QT_TR_NOOP("New Tab"),                  "tab-new",              "Ctrl+T",          QT_TR_NOOP("Tabs"), false },
-    { "tab.close",         QT_TR_NOOP("Close Tab"),                "tab-close",            "Ctrl+W",          QT_TR_NOOP("Tabs"), false },
+    { "tab.close",         QT_TR_NOOP("Close Tab"),                "window-close",            "Ctrl+W",          QT_TR_NOOP("Tabs"), false },
     { "tab.reopen",        QT_TR_NOOP("Reopen Closed Tab"),        "tab-new",              "Ctrl+Shift+T",    QT_TR_NOOP("Tabs"), false },
     { "tab.next",          QT_TR_NOOP("Next Tab"),                 "",                     "Ctrl+Tab",        QT_TR_NOOP("Tabs"), false },
     { "tab.prev",          QT_TR_NOOP("Previous Tab"),             "",                     "Ctrl+Shift+Tab",  QT_TR_NOOP("Tabs"), false },
@@ -26,6 +27,7 @@ static const ActionRegistry::Spec kSpecs[] = {
     { "file.new_folder",   QT_TR_NOOP("New Folder"),               "folder-new",           "Ctrl+Shift+N",    QT_TR_NOOP("Files"), false },
     { "file.new_file",     QT_TR_NOOP("New Empty File"),           "document-new",         "",                QT_TR_NOOP("Files"), false },
     { "file.undo",         QT_TR_NOOP("Undo"),                     "edit-undo",            "Ctrl+Z",          QT_TR_NOOP("Files"), false },
+    { "file.redo",         QT_TR_NOOP("Redo"),                     "edit-redo",            "Ctrl+Shift+Z",    QT_TR_NOOP("Files"), false },
     { "file.cut",          QT_TR_NOOP("Cut"),                      "edit-cut",             "Ctrl+X",          QT_TR_NOOP("Files"), false },
     { "file.copy",         QT_TR_NOOP("Copy"),                     "edit-copy",            "Ctrl+C",          QT_TR_NOOP("Files"), false },
     { "file.paste",        QT_TR_NOOP("Paste"),                    "edit-paste",           "Ctrl+V",          QT_TR_NOOP("Files"), false },
@@ -77,7 +79,7 @@ void ActionRegistry::ensureCreated(QWidget *window) {
     for (const Spec &s : kSpecs) {
         const QString id = QString::fromLatin1(s.id);
         auto *a = new QAction(QCoreApplication::translate("ActionRegistry", s.text), this);
-        if (s.icon[0]) a->setIcon(QIcon::fromTheme(QString::fromLatin1(s.icon)));
+        if (s.icon[0]) a->setIcon(ThemeManager::glyph(QString::fromLatin1(s.icon)));
         a->setCheckable(s.checkable);
         a->setShortcutContext(Qt::WindowShortcut);
         const QString key = "shortcuts/" + id;

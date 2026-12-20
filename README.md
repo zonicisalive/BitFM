@@ -42,9 +42,15 @@
 - **Smart Clipboard & Cut Feedback**:
   - **Visual Cut Dimming**: Cut files (`Ctrl+X`) are dynamically rendered with ghosted translucency across Grid, List, and Compact views until pasted or cancelled.
   - **Clean Single-Payload Wayland Clipboard**: Formats standard `text/uri-list` and file paths without polluting clipboard managers.
-- **Archive Compression & Extraction with Real-time Progress Bar**:
-  - Multi-file compression (`.zip`, `.tar.xz`, `.tar.gz`) and extraction (`Extract Here`, `Extract to Folder`).
-  - Interactive progress dialog displaying the active file name, item count (`X of Y items`), animated 0%–100% progress bar, and instant cancellation.
+- **Background File Operations**: Copies, moves and archives run in a queue below the file list with speed, time left, pause and cancel, while you keep working. Data is flushed to disk before an operation counts as done, copies on Btrfs and XFS are instant, and checksums can be verified (Preferences → Files).
+- **Undo & Redo**: Moves, renames and trashing can be undone (`Ctrl+Z`) and redone (`Ctrl+Shift+Z`).
+- **Archives as Folders**:
+  - Open an archive to browse it, preview or open files in it, and copy or extract only what you need.
+  - Compress to `.zip`, `.7z`, `.tar.xz`, `.tar.gz` or `.tar.zst`, and extract with `Extract Here`, `Extract to Folder` or `Extract To…`.
+  - Password-protected `.zip`, `.7z` and `.rar` archives open after asking for the password, and new `.zip` and `.7z` archives can have one (needs `7z`).
+- **Foldable Tree, Groups & Folder Sizes**: In list view, unfold folders in place (`→` / `←`) and see what they weigh. Any view can be ordered by type or date groups.
+- **Your Own Actions**: Add commands to the right-click menu in Preferences → Actions, or drop executable scripts into `~/.local/share/bitfm/scripts`.
+- **Languages & Accessibility**: English, Spanish and Hindi for the main interface, more through `bitfm_<language>.ts` files in `~/.local/share/bitfm/translations`, and names for screen readers throughout.
 - **Native XDG Desktop Portal File Chooser (`bitfm --portal`)**:
   - Handles system-wide Save File and Open File dialogs for web browsers (Firefox, Chrome, Brave, Chromium), Discord, GIMP, and desktop apps.
   - **Batch Multi-File Selection**: Full multi-selection support returning complete URI lists.
@@ -54,7 +60,8 @@
   - **CLI File Targeting**: Run `bitfm --select <file>` or `bitfm /path/to/file` to instantly focus and highlight files in existing or new windows.
 - **Instant Filter & Recursive Search (`Ctrl+F`)**:
   - **Instant In-Folder Filter**: Zero-latency file filtering as you type.
-  - **Async Subdirectory Scanner**: Multi-threaded background recursive search supporting plain text and regular expressions without UI stutter.
+  - **Async Subdirectory Scanner**: Recursive search with plain text or regular expressions, at the lowest processor and disk priority so nothing else slows down.
+  - **Contents & Filters**: Look inside text files, and narrow by type, date and size.
 - **Live File Inspector (`F4`)**:
   - **Video Previews**: Generates thumbnail frames with duration info.
   - **PDF Rendering**: High-fidelity first-page document previews.
@@ -103,6 +110,9 @@
 | **`Alt + Home`** | Navigate to User Home |
 | **`Ctrl + A`** | Select All Items |
 | **`Ctrl + S`** | Select Items Matching a Pattern (`*.jpg`) |
+| **`F2`** | Rename in Place (several items: Batch Rename) |
+| **`Ctrl + Z`** / **`Ctrl + Shift + Z`** | Undo / Redo |
+| **`Right`** / **`Left`** | Unfold / Fold a Folder in List View |
 | **`Delete`** | Move Selected Items to Trash |
 | **`Shift + Delete`** | Permanently Delete Selected Items |
 | **`Esc`** | Close Search Bar / Dialogs / Popups |
@@ -122,6 +132,7 @@ sudo pacman -S --needed \
     udisks2 \
     ffmpegthumbnailer \
     ffmpeg \
+    7zip \
     poppler-glib
 ```
 
@@ -135,6 +146,7 @@ sudo apt install -y \
     libudisks2-dev \
     ffmpegthumbnailer \
     ffmpeg \
+    p7zip-full \
     poppler-utils
 ```
 
@@ -147,6 +159,7 @@ sudo dnf install -y \
     udisks2-devel \
     ffmpegthumbnailer \
     ffmpeg \
+    p7zip p7zip-plugins \
     poppler-utils
 ```
 
@@ -182,7 +195,10 @@ make -j$(nproc)
 ### 1. Session Preferences
 Saved automatically to `~/.config/BitFM/bitfm.conf` (view modes, zoom levels, window geometry, splitters).
 
-### 2. External Theme Synchronization
+### 2. Custom Actions
+In Preferences → Actions, `%f` stands for the first selected item, `%F` for all of them, `%n` for its name and `%d` for the folder. No shell is involved; for one, use `sh -c 'echo "$1"' sh %f`. Scripts get the items as arguments and in `$BITFM_SELECTED_FILE_PATHS`.
+
+### 3. External Theme Synchronization
 BitFM monitors `~/.config/BitFM/theme.conf` and `~/.config/BitFM/theme.json` in real time. External theme managers or scripts can write color definitions:
 
 ```ini

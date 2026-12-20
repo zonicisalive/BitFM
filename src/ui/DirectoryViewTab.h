@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QWidget>
+#include <QDialog>
+#include <QPointer>
 #include <QStack>
 #include <QTimer>
 #include "FileSystemModel.h"
@@ -46,7 +48,7 @@ public slots:
     void toggleHiddenFiles();
     void toggleViewMode();
     void openSearch();                                   // asks the header to show the search bar
-    void applySearch(const QString &pattern, bool isRegex); // from the header's search bar
+    void applySearch(const QString &pattern, bool isRegex, const SearchFilter &filter = {}); // from the header's search bar
     void closeSearch();
     bool revealPath(const QString &text);   // true when the text was a real path and we jumped to it                                  // resets search state (no UI)
     void showErrorMessage(const QString &title, const QString &message);
@@ -61,6 +63,7 @@ signals:
     void quickPreviewRequested();
     void searchOpenRequested();
     void searchMatchCount(int matching, int total);
+    void searchRunningChanged(bool running);
     void openInNewTabRequested(const QString &path);
 
 private slots:
@@ -72,6 +75,7 @@ private:
     void setupUi();
     void updateNavigationButtons();
     void updateTrashBar();
+    void askArchivePassword(const QString &archive);
 
     QString m_currentPath;
     QStack<QString> m_backStack;
@@ -86,6 +90,8 @@ private:
     QTimer m_searchDebounceTimer;
     QString m_lastSearchPattern;
     bool m_lastSearchRegex = false;
+    SearchFilter m_lastSearchFilter;
+    QPointer<QDialog> m_passwordDialog;
     bool m_searchActive = false;
     QStringList m_pendingSelectPaths;
     QHash<QString, QString> m_lastSelected;   // directory -> child last selected there

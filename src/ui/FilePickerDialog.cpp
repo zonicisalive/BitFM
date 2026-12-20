@@ -2,6 +2,7 @@
 #include <QPainter>
 #include "CardDialog.h"
 #include "HeaderBar.h"
+#include "TransferPanel.h"
 #include "ThemeManager.h"
 #include "AppSettings.h"
 #include "UserEnvironment.h"
@@ -86,12 +87,12 @@ void FilePickerDialog::setupUi() {
     connect(m_header, &HeaderBar::upRequested,      this, &FilePickerDialog::navigateUp);
     connect(m_header, &HeaderBar::homeRequested,    this, &FilePickerDialog::navigateHome);
 
-    m_actSearch = new QAction(QIcon::fromTheme("edit-find", QIcon::fromTheme("search")), tr("Search (Ctrl+F)"), this);
+    m_actSearch = new QAction(ThemeManager::glyph("edit-find", "search"), tr("Search (Ctrl+F)"), this);
     m_actSearch->setCheckable(true);
     connect(m_actSearch, &QAction::triggered, this, &FilePickerDialog::toggleSearch);
-    m_actNewFolder = new QAction(QIcon::fromTheme("folder-new"), tr("New Folder (Ctrl+Shift+N)"), this);
+    m_actNewFolder = new QAction(ThemeManager::glyph("folder-new"), tr("New Folder (Ctrl+Shift+N)"), this);
     connect(m_actNewFolder, &QAction::triggered, this, &FilePickerDialog::createNewFolder);
-    m_actToggleHidden = new QAction(QIcon::fromTheme("view-hidden"), tr("Show Hidden Files (Ctrl+H)"), this);
+    m_actToggleHidden = new QAction(ThemeManager::glyph("view-hidden"), tr("Show Hidden Files (Ctrl+H)"), this);
     m_actToggleHidden->setCheckable(true);
     m_actToggleHidden->setChecked(m_fileModel->showHidden());
     connect(&AppSettings::instance(), &AppSettings::showHiddenFilesChanged, this, [this](bool on) {
@@ -99,7 +100,7 @@ void FilePickerDialog::setupUi() {
         m_actToggleHidden->setChecked(on);
     });
     connect(m_actToggleHidden, &QAction::triggered, this, &FilePickerDialog::toggleHiddenFiles);
-    m_actToggleViewMode = new QAction(QIcon::fromTheme("view-list-icons"), tr("Toggle View Mode"), this);
+    m_actToggleViewMode = new QAction(ThemeManager::glyph("view-list-icons"), tr("Toggle View Mode"), this);
     connect(m_actToggleViewMode, &QAction::triggered, this, &FilePickerDialog::toggleViewMode);
     m_header->setToolActions({ m_actSearch, m_actNewFolder, m_actToggleHidden, m_actToggleViewMode });
 
@@ -134,10 +135,11 @@ void FilePickerDialog::setupUi() {
         }
     });
     connect(m_searchBar, &SearchBarWidget::searchClosed, this, &FilePickerDialog::closeSearch);
+    connect(m_fileModel, &FileSystemModel::searchRunningChanged, m_searchBar, &SearchBarWidget::setBusy);
     m_searchDebounceTimer.setSingleShot(true);
     connect(&m_searchDebounceTimer, &QTimer::timeout, this, [this]() {
-        if (!m_lastSearchPattern.isEmpty() && m_searchBar->isActive()) {
-            m_fileModel->searchRecursive(m_lastSearchPattern, m_lastSearchRegex);
+        if (m_searchBar->isActive()) {
+            m_fileModel->searchRecursive(m_lastSearchPattern, m_lastSearchRegex, m_searchBar->filter());
         }
     });
 
@@ -174,6 +176,7 @@ void FilePickerDialog::setupUi() {
         });
     });
     connect(m_fileView, &FileViewWidget::fileSelectionChanged, this, &FilePickerDialog::onFileSelectionChanged);
+    connect(m_fileView, &FileViewWidget::locationPasted, this, &FilePickerDialog::editLocation);
     connect(m_fileView, &FileViewWidget::searchRequested, this, &FilePickerDialog::toggleSearch);
     contentLayout->addWidget(m_fileView, 1);
     splitter->addWidget(contentCard);
@@ -184,6 +187,7 @@ void FilePickerDialog::setupUi() {
     splitter->setStretchFactor(1, 1);
     splitter->setSizes({180, 700});
     mainLayout->addWidget(splitter, 1);
+    mainLayout->addWidget(new TransferPanel(this));
 
     // 4. Bottom Control Bar
     QWidget *bottomBar = new QWidget(this);
@@ -203,7 +207,7 @@ void FilePickerDialog::setupUi() {
     m_fileNameEdit->setText(m_defaultName);
     m_fileNameEdit->setStyleSheet(ThemeManager::css(
         "QLineEdit {"
-        "  background-color: " + QString(ThemeManager::BG_OVERLAY) + ";"
+        "  background-color: " + ThemeManager::fieldColor() + ";"
         "  color: " + QString(ThemeManager::TEXT_PRIMARY) + ";"
         "  border: 1px solid " + QString(ThemeManager::BORDER) + ";"
         "  border-radius: 6px;"
@@ -214,7 +218,12 @@ void FilePickerDialog::setupUi() {
         "  border: 1px solid " + QString(ThemeManager::ACCENT) + ";"
         "}"
     ));
-    connect(m_fileNameEdit, &QLineEdit::returnPressed, this, &FilePickerDialog::onActionAccept);
+    // Enter reaches the default button by itself; handling it here too would answer twice.
+    connect(m_fileNameEdit, &QLineEdit::textEdited, this, [this](const QString &text) {
+        if (m_mode == PickerMode::SaveFile || !BreadcrumbBar::isPastedLocation(text)) return;
+        m_fileNameEdit->clear();
+        goToLocation(UserEnvironment::resolveTypedPath(text, baseDir()));
+    });
     row1->addWidget(fnLabel);
     row1->addWidget(m_fileNameEdit);
     botVLayout->addLayout(row1);
@@ -230,7 +239,7 @@ void FilePickerDialog::setupUi() {
     m_filterCombo->addItem(tr("Audio & Video (*.mp4, *.mkv, *.mp3, *.wav)"), "*.mp4;*.mkv;*.mp3;*.wav");
     m_filterCombo->setStyleSheet(ThemeManager::css(
         "QComboBox {"
-        "  background-color: " + QString(ThemeManager::BG_OVERLAY) + ";"
+        "  background-color: " + ThemeManager::fieldColor() + ";"
         "  color: " + QString(ThemeManager::TEXT_PRIMARY) + ";"
         "  border: 1px solid " + QString(ThemeManager::BORDER) + ";"
         "  border-radius: 6px;"
@@ -275,7 +284,7 @@ void FilePickerDialog::setupUi() {
     m_acceptBtn->setStyleSheet(ThemeManager::css(
         "QPushButton {"
         "  background: " + QString(ThemeManager::ACCENT) + ";"
-        "  color: " + QString(QColor(ThemeManager::ACCENT).lightness() > 140 ? "#101014" : "#ffffff") + ";"
+        "  color: " + QString(ThemeManager::ON_ACCENT) + ";"
         "  border: none;"
         "  border-radius: 6px;"
         "  padding: 6px 20px;"
@@ -400,6 +409,7 @@ void FilePickerDialog::editLocation(const QString &prefix) {
 // A typed or pasted location: folders open, files open their folder with the file selected.
 void FilePickerDialog::goToLocation(const QString &path) {
     const QFileInfo fi(path);
+    m_fileView->focusView();       // Enter and the arrow keys now belong to the files
     if (!fi.isFile()) { navigateTo(path); return; }
     navigateTo(fi.absolutePath());
     m_fileView->selectFile(fi.absoluteFilePath());
@@ -488,15 +498,16 @@ void FilePickerDialog::onSearchChanged(const QString &pattern, bool isRegex) {
     m_lastSearchPattern = pattern.trimmed();
     m_lastSearchRegex = isRegex;
 
-    if (m_lastSearchPattern.isEmpty()) {
+    const SearchFilter &filter = m_searchBar->filter();
+    if (m_lastSearchPattern.isEmpty() && !filter.narrows()) {
         m_searchDebounceTimer.stop();
         m_fileModel->cancelSearch();
         m_proxyModel->setSearchPattern(QString());
     } else {
         // 1. Instant 0ms local directory filter
-        m_proxyModel->setSearchPattern(m_lastSearchPattern, isRegex);
+        m_proxyModel->setSearchPattern(filter.isActive() ? QString() : m_lastSearchPattern, isRegex);
         // 2. Debounced recursive search
-        m_searchDebounceTimer.start(180);
+        m_searchDebounceTimer.start(filter.contents ? 400 : 180);
     }
 }
 

@@ -102,25 +102,21 @@ void TerminalDrawerWidget::setupUi() {
     header->setObjectName("TerminalHeader");
     header->setAttribute(Qt::WA_StyledBackground);
     header->setFixedHeight(ThemeManager::px(38));
-    header->setStyleSheet(ThemeManager::css(QString(
+    ThemeManager::styled(header, []() { return QString(QString(
         "#TerminalHeader { background: %1; border-top: 1px solid %2; border-bottom: 1px solid %2; }"
-    ).arg(ThemeManager::BG_SURFACE, ThemeManager::BORDER)));
+    ).arg(ThemeManager::BG_SURFACE, ThemeManager::BORDER)); });
 
     QHBoxLayout *headerLayout = new QHBoxLayout(header);
     headerLayout->setContentsMargins(14, 0, 10, 0);
     headerLayout->setSpacing(8);
 
-    QLabel *titleIcon = new QLabel("⚡", header);
-    titleIcon->setStyleSheet(ThemeManager::css("font-size: 14px; background: transparent;"));
-    headerLayout->addWidget(titleIcon);
-
     QLabel *titleLabel = new QLabel(tr("Terminal (F12)"), header);
-    titleLabel->setStyleSheet(ThemeManager::css(QString("font-weight: 700; font-size: 12px; color: %1; background: transparent;").arg(ThemeManager::TEXT_PRIMARY)));
+    ThemeManager::styled(titleLabel, []() { return QString(QString("font-weight: 700; font-size: 12px; color: %1; background: transparent;").arg(ThemeManager::TEXT_PRIMARY)); });
     headerLayout->addWidget(titleLabel);
 
     // Path pill badge
     m_pathBadge = new QLabel(header);
-    m_pathBadge->setStyleSheet(ThemeManager::css(QString(
+    ThemeManager::styled(m_pathBadge, []() { return QString(QString(
         "QLabel {"
         "  background: %1;"
         "  color: %2;"
@@ -131,37 +127,37 @@ void TerminalDrawerWidget::setupUi() {
         "  font-size: 11px;"
         "  font-weight: 600;"
         "}"
-    ).arg(ThemeManager::BG_OVERLAY, ThemeManager::ACCENT, ThemeManager::BORDER)));
-    headerLayout->addWidget(m_pathBadge);
+    ).arg(ThemeManager::BG_OVERLAY, ThemeManager::ACCENT, ThemeManager::BORDER)); });
+    headerLayout->addWidget(m_pathBadge, 0, Qt::AlignVCenter);
 
     headerLayout->addStretch(1);
 
     QPushButton *clearBtn = new QPushButton(tr("Clear"), header);
     clearBtn->setCursor(Qt::PointingHandCursor);
-    clearBtn->setStyleSheet(ThemeManager::css(QString(
+    ThemeManager::styled(clearBtn, []() { return QString(QString(
         "QPushButton { background: transparent; color: %1; border: none; padding: 4px 10px; border-radius: 5px; font-size: 11px; font-weight: 600; }"
         "QPushButton:hover { background: %2; color: %3; }"
-    ).arg(ThemeManager::TEXT_SECONDARY, ThemeManager::ACCENT_SOFT, ThemeManager::TEXT_PRIMARY)));
+    ).arg(ThemeManager::TEXT_SECONDARY, ThemeManager::ACCENT_SOFT, ThemeManager::TEXT_PRIMARY)); });
     connect(clearBtn, &QPushButton::clicked, this, &TerminalDrawerWidget::clearConsole);
     headerLayout->addWidget(clearBtn);
 
     QPushButton *extTermBtn = new QPushButton(tr("External Terminal"), header);
     extTermBtn->setToolTip(tr("Open directory in system terminal (Kitty / Foot / Alacritty)"));
     extTermBtn->setCursor(Qt::PointingHandCursor);
-    extTermBtn->setStyleSheet(ThemeManager::css(QString(
+    ThemeManager::styled(extTermBtn, []() { return QString(QString(
         "QPushButton { background: transparent; color: %1; border: none; padding: 4px 10px; border-radius: 5px; font-size: 11px; font-weight: 600; }"
         "QPushButton:hover { background: %2; color: %3; }"
-    ).arg(ThemeManager::TEXT_SECONDARY, ThemeManager::ACCENT_SOFT, ThemeManager::TEXT_PRIMARY)));
+    ).arg(ThemeManager::TEXT_SECONDARY, ThemeManager::ACCENT_SOFT, ThemeManager::TEXT_PRIMARY)); });
     connect(extTermBtn, &QPushButton::clicked, this, &TerminalDrawerWidget::openInExternalTerminal);
     headerLayout->addWidget(extTermBtn);
 
     QPushButton *closeBtn = new QPushButton("✕", header);
     closeBtn->setFixedSize(24, 24);
     closeBtn->setCursor(Qt::PointingHandCursor);
-    closeBtn->setStyleSheet(ThemeManager::css(QString(
+    ThemeManager::styled(closeBtn, []() { return QString(QString(
         "QPushButton { background: transparent; color: %1; border: none; border-radius: 12px /*fixed*/; font-size: 12px; font-weight: bold; }"
         "QPushButton:hover { background: %2; color: %3; }"
-    ).arg(ThemeManager::TEXT_SECONDARY, ThemeManager::ACCENT_SOFT, ThemeManager::TEXT_PRIMARY)));
+    ).arg(ThemeManager::TEXT_SECONDARY, ThemeManager::ACCENT_SOFT, ThemeManager::TEXT_PRIMARY)); });
     connect(closeBtn, &QPushButton::clicked, this, &TerminalDrawerWidget::closeRequested);
     headerLayout->addWidget(closeBtn);
 
@@ -173,7 +169,7 @@ void TerminalDrawerWidget::setupUi() {
     m_console->setUndoRedoEnabled(false);
     m_console->document()->setMaximumBlockCount(5000);   // a command like `yes` must not eat memory
     m_console->setFontFamily("monospace");
-    m_console->setStyleSheet(ThemeManager::css(QString(
+    ThemeManager::styled(m_console, []() { return QString(QString(
         "QTextEdit {"
         "  background-color: %1;"
         "  color: %2;"
@@ -183,45 +179,45 @@ void TerminalDrawerWidget::setupUi() {
         "  font-size: 12px;"
         "  line-height: 1.45;"
         "}"
-    ).arg(ThemeManager::BG_BASE, ThemeManager::TEXT_PRIMARY)));
+    ).arg(ThemeManager::BG_BASE, ThemeManager::TEXT_PRIMARY)); });
     mainLayout->addWidget(m_console, 1);
 
     // Command input pill bar at bottom
     QWidget *inputContainer = new QWidget(this);
     inputContainer->setFixedHeight(ThemeManager::px(42));
-    inputContainer->setStyleSheet(ThemeManager::css(QString("background: %1; border-top: 1px solid %2;").arg(ThemeManager::BG_SURFACE, ThemeManager::BORDER)));
+    ThemeManager::styled(inputContainer, []() { return QString(QString("background: %1; border-top: 1px solid %2;").arg(ThemeManager::BG_SURFACE, ThemeManager::BORDER)); });
 
     QHBoxLayout *inputContainerLayout = new QHBoxLayout(inputContainer);
     inputContainerLayout->setContentsMargins(12, 5, 12, 5);
 
     QWidget *inputPill = new QWidget(inputContainer);
-    inputPill->setStyleSheet(ThemeManager::css(QString(
+    ThemeManager::styled(inputPill, []() { return QString(QString(
         "background-color: %1;"
         "border: 1px solid %2;"
         "border-radius: 6px;"
-    ).arg(ThemeManager::BG_BASE, ThemeManager::BORDER)));
+    ).arg(ThemeManager::BG_BASE, ThemeManager::BORDER)); });
 
     QHBoxLayout *inputLayout = new QHBoxLayout(inputPill);
     inputLayout->setContentsMargins(10, 0, 10, 0);
     inputLayout->setSpacing(8);
 
     m_promptLabel = new QLabel(inputPill);
-    m_promptLabel->setStyleSheet(ThemeManager::css(QString(
+    ThemeManager::styled(m_promptLabel, []() { return QString(QString(
         "color: %1; font-family: monospace; font-weight: bold; font-size: 12px; background: transparent; border: none;"
-    ).arg(ThemeManager::ACCENT)));
+    ).arg(ThemeManager::ACCENT)); });
     inputLayout->addWidget(m_promptLabel);
 
     m_cmdInput = new QLineEdit(inputPill);
-    m_cmdInput->setStyleSheet(ThemeManager::css(
+    ThemeManager::styled(m_cmdInput, []() { return QString(
         "QLineEdit {"
         "  background: transparent;"
-        "  color: #ffffff;"
+        "  color: " + QString(ThemeManager::TEXT_PRIMARY) + ";"
         "  border: none;"
         "  font-family: 'JetBrains Mono', 'Fira Code', 'DejaVu Sans Mono', monospace;"
         "  font-size: 12px;"
         "  padding: 0;"
         "}"
-    ));
+    ); });
     m_cmdInput->setPlaceholderText(tr("Type a command… (e.g. ls -la, git status, cargo build) · Tab to complete"));
     m_cmdInput->installEventFilter(this);
     connect(m_cmdInput, &QLineEdit::returnPressed, this, &TerminalDrawerWidget::executeCommand);
@@ -232,13 +228,13 @@ void TerminalDrawerWidget::setupUi() {
 
     auto updateStyles = [header, titleLabel, clearBtn, extTermBtn, inputContainer, inputPill, this]() {
         update();
-        header->setStyleSheet(ThemeManager::css(QString(
+        ThemeManager::styled(header, []() { return QString(QString(
             "#TerminalHeader { background: transparent; border-bottom: 1px solid %1; }"
-        ).arg(ThemeManager::BORDER)));
+        ).arg(ThemeManager::BORDER)); });
 
-        titleLabel->setStyleSheet(ThemeManager::css(QString("font-weight: 700; font-size: 12px; color: %1; background: transparent;").arg(ThemeManager::TEXT_PRIMARY)));
+        ThemeManager::styled(titleLabel, []() { return QString(QString("font-weight: 700; font-size: 12px; color: %1; background: transparent;").arg(ThemeManager::TEXT_PRIMARY)); });
 
-        m_pathBadge->setStyleSheet(ThemeManager::css(QString(
+        ThemeManager::styled(m_pathBadge, []() { return QString(QString(
             "QLabel {"
             "  background: %1;"
             "  color: %2;"
@@ -249,19 +245,19 @@ void TerminalDrawerWidget::setupUi() {
             "  font-size: 11px;"
             "  font-weight: 600;"
             "}"
-        ).arg(ThemeManager::BG_OVERLAY, ThemeManager::ACCENT, ThemeManager::BORDER)));
+        ).arg(ThemeManager::BG_OVERLAY, ThemeManager::ACCENT, ThemeManager::BORDER)); });
 
-        clearBtn->setStyleSheet(ThemeManager::css(QString(
+        ThemeManager::styled(clearBtn, []() { return QString(QString(
             "QPushButton { background: transparent; color: %1; border: none; padding: 4px 10px; border-radius: 5px; font-size: 11px; font-weight: 600; }"
             "QPushButton:hover { background: %2; color: %3; }"
-        ).arg(ThemeManager::TEXT_SECONDARY, ThemeManager::ACCENT_SOFT, ThemeManager::TEXT_PRIMARY)));
+        ).arg(ThemeManager::TEXT_SECONDARY, ThemeManager::ACCENT_SOFT, ThemeManager::TEXT_PRIMARY)); });
 
-        extTermBtn->setStyleSheet(ThemeManager::css(QString(
+        ThemeManager::styled(extTermBtn, []() { return QString(QString(
             "QPushButton { background: transparent; color: %1; border: none; padding: 4px 10px; border-radius: 5px; font-size: 11px; font-weight: 600; }"
             "QPushButton:hover { background: %2; color: %3; }"
-        ).arg(ThemeManager::TEXT_SECONDARY, ThemeManager::ACCENT_SOFT, ThemeManager::TEXT_PRIMARY)));
+        ).arg(ThemeManager::TEXT_SECONDARY, ThemeManager::ACCENT_SOFT, ThemeManager::TEXT_PRIMARY)); });
 
-        m_console->setStyleSheet(ThemeManager::css(QString(
+        ThemeManager::styled(m_console, []() { return QString(QString(
             "QTextEdit {"
             "  background-color: %1;"
             "  color: %2;"
@@ -271,21 +267,21 @@ void TerminalDrawerWidget::setupUi() {
             "  font-size: 12px;"
             "  line-height: 1.45;"
             "}"
-        ).arg(ThemeManager::BG_BASE, ThemeManager::TEXT_PRIMARY)));
+        ).arg(ThemeManager::BG_BASE, ThemeManager::TEXT_PRIMARY)); });
 
-        inputContainer->setStyleSheet(ThemeManager::css(QString("background: transparent; border-top: 1px solid %1;").arg(ThemeManager::BORDER)));
+        ThemeManager::styled(inputContainer, []() { return QString(QString("background: transparent; border-top: 1px solid %1;").arg(ThemeManager::BORDER)); });
 
-        inputPill->setStyleSheet(ThemeManager::css(QString(
+        ThemeManager::styled(inputPill, []() { return QString(QString(
             "background-color: %1;"
             "border: 1px solid %2;"
             "border-radius: 6px;"
-        ).arg(ThemeManager::BG_BASE, ThemeManager::BORDER)));
+        ).arg(ThemeManager::BG_BASE, ThemeManager::BORDER)); });
 
-        m_promptLabel->setStyleSheet(ThemeManager::css(QString(
+        ThemeManager::styled(m_promptLabel, []() { return QString(QString(
             "color: %1; font-family: monospace; font-weight: bold; font-size: 12px; background: transparent; border: none;"
-        ).arg(ThemeManager::ACCENT)));
+        ).arg(ThemeManager::ACCENT)); });
 
-        m_cmdInput->setStyleSheet(ThemeManager::css(QString(
+        ThemeManager::styled(m_cmdInput, []() { return QString(QString(
             "QLineEdit {"
             "  background: transparent;"
             "  color: %1;"
@@ -294,14 +290,14 @@ void TerminalDrawerWidget::setupUi() {
             "  font-size: 12px;"
             "  padding: 0;"
             "}"
-        ).arg(ThemeManager::TEXT_PRIMARY)));
+        ).arg(ThemeManager::TEXT_PRIMARY)); });
     };
 
     updateStyles();
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, updateStyles);
 
     appendHtmlOutput(QString(
-        "<span style='color: %1; font-weight: bold;'>⚡ BitFM Integrated Shell</span> "
+        "<span style='color: %1; font-weight: bold;'>BitFM Integrated Shell</span> "
         "<span style='color: %2;'>· Ready in %3</span><br/>"
     ).arg(ThemeManager::ACCENT, ThemeManager::TEXT_MUTED, m_currentDir));
 }
@@ -327,7 +323,7 @@ void TerminalDrawerWidget::updatePromptDisplay() {
         shortDir.replace(0, home.length(), "~");
     }
 
-    m_pathBadge->setText(QString("📂 %1").arg(shortDir));
+    m_pathBadge->setText(shortDir);
     m_promptLabel->setText(QString("❯"));
 }
 
@@ -337,7 +333,7 @@ void TerminalDrawerWidget::clearConsole() {
 
 void TerminalDrawerWidget::appendHtmlOutput(const QString &html) {
     m_console->moveCursor(QTextCursor::End);
-    m_console->insertHtml(html);
+    m_console->insertHtml(ThemeManager::inkHtml(html));
     m_console->moveCursor(QTextCursor::End);
     m_console->verticalScrollBar()->setValue(m_console->verticalScrollBar()->maximum());
 }
@@ -375,9 +371,9 @@ void TerminalDrawerWidget::executeCommand() {
         "<span style='color: #a6e3a1; font-weight: bold;'>bitfm</span> "
         "<span style='color: #f9e2af;'>%2</span> "
         "<span style='color: #cba6f7; font-weight: bold;'>❯</span> "
-        "<span style='color: #ffffff; font-weight: 600;'>%3</span>"
+        "<span style='color: %4; font-weight: 600;'>%3</span>"
         "</div>"
-    ).arg(user, shortDir, cmd.toHtmlEscaped());
+    ).arg(user, shortDir, cmd.toHtmlEscaped(), ThemeManager::TEXT_PRIMARY);
 
     appendHtmlOutput(promptHtml);
 

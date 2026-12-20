@@ -2,7 +2,9 @@
 #include "ThemeManager.h"
 #include "UserEnvironment.h"
 #include <QHBoxLayout>
+#include <QActionGroup>
 #include <QIcon>
+#include <QMenu>
 #include <QKeyEvent>
 #include <QStyle>
 
@@ -46,6 +48,22 @@ SearchBarWidget::SearchBarWidget(QWidget *parent)
     m_regexBtn->setFocusPolicy(Qt::NoFocus);
     row->addWidget(m_regexBtn);
 
+    m_filterBtn = new QToolButton(m_frame);
+    m_filterBtn->setObjectName("SearchFilter");
+    m_filterBtn->setToolTip(tr("Search options: contents, type, date and size"));
+    m_filterBtn->setAccessibleName(m_filterBtn->toolTip());
+    m_filterBtn->setCheckable(true);
+    m_filterBtn->setCursor(Qt::PointingHandCursor);
+    m_filterBtn->setFocusPolicy(Qt::NoFocus);
+    m_filterMenu = new QMenu(this);
+    buildFilterMenu();
+    // A menu set on the button would add an arrow and take over its checked look.
+    connect(m_filterBtn, &QToolButton::clicked, this, [this]() {
+        m_filterBtn->setChecked(m_filter.isActive());
+        m_filterMenu->popup(m_filterBtn->mapToGlobal(QPoint(0, m_filterBtn->height() + 4)));
+    });
+    row->addWidget(m_filterBtn);
+
     m_closeBtn = new QToolButton(m_frame);
     m_closeBtn->setObjectName("SearchClose");
     m_closeBtn->setCursor(Qt::PointingHandCursor);
@@ -62,16 +80,21 @@ SearchBarWidget::SearchBarWidget(QWidget *parent)
             "#SearchEdit, #SearchEdit:focus { background: transparent; border: none; padding: 0; font-size: 13px; color: %3; selection-background-color: %5; selection-color: %9; }"
             "#SearchCount { background-color: %6; color: %5; border-radius: 8px; padding: 2px 8px; font-size: 11px; font-weight: 600; }"
             "#SearchCount[empty='true'] { background-color: transparent; color: %4; padding: 2px 2px; font-weight: 500; }"
-            "#SearchChip { background: transparent; border: none; border-radius: 6px; padding: 2px 6px; font-family: monospace; font-size: 14px; font-weight: 700; color: %4; }"
+            "#SearchChip { background: transparent; border: none; border-radius: 6px; padding: 2px 6px; font-family: monospace; font-size: 13px; font-weight: 600; color: %4; }"
             "#SearchChip:hover { background-color: %6; color: %3; }"
-            "#SearchChip:checked { background-color: %5; color: %1; }"
+            "#SearchChip:checked { background-color: %6; color: %5; }"
             "#SearchClose { background: transparent; border: none; border-radius: 6px; padding: 2px; }"
             "#SearchClose:hover { background-color: %6; }"
+            "#SearchFilter { background: transparent; border: none; border-radius: 6px; padding: 3px; }"
+            "#SearchFilter:hover { background-color: %6; }"
+            "#SearchFilter:checked { background-color: %6; }"
         ).arg(ThemeManager::BG_BASE, ThemeManager::BORDER, ThemeManager::TEXT_PRIMARY, ThemeManager::TEXT_SECONDARY,
               ThemeManager::ACCENT, ThemeManager::ACCENT_SOFT, QString::number(h / 2), ThemeManager::BG_SURFACE,
-              QColor(ThemeManager::ACCENT).lightness() > 140 ? "#101014" : "#ffffff")));
-        m_closeBtn->setIcon(ThemeManager::tintedIcon("window-close", "dialog-close", QColor(ThemeManager::TEXT_SECONDARY), 14));
+              ThemeManager::ON_ACCENT)));
+        m_closeBtn->setIcon(ThemeManager::glyph("window-close", "dialog-close"));
         m_closeBtn->setIconSize(QSize(14, 14));
+        m_filterBtn->setIcon(ThemeManager::glyph("view-filter", "filter"));
+        m_filterBtn->setIconSize(QSize(14, 14));
         refreshLook();
     };
     updateStyles();
@@ -82,6 +105,98 @@ SearchBarWidget::SearchBarWidget(QWidget *parent)
     connect(m_regexBtn, &QToolButton::toggled, this, &SearchBarWidget::onRegexToggled);
     connect(m_closeBtn, &QToolButton::clicked, this, &SearchBarWidget::onCloseClicked);
     m_lineEdit->installEventFilter(this);
+}
+
+void SearchBarWidget::buildFilterMenu() {
+    m_filterMenu->clear();
+    auto addTitle = [this](const QString &title) {     // a styled menu leaves out the text of addSection()
+        if (!m_filterMenu->isEmpty()) m_filterMenu->addSeparator();
+        m_filterMenu->addAction(title)->setEnabled(false);
+    };
+    auto group = [this, addTitle](const QString &title, const QList<QPair<QString, std::function<void()>>> &choices, int current) {
+        addTitle(title);
+        auto *exclusive = new QActionGroup(m_filterMenu);
+        for (int i = 0; i < choices.size(); ++i) {
+            QAction *a = m_filterMenu->addAction(choices[i].first);
+            a->setCheckable(true);
+            a->setChecked(i == current);
+            exclusive->addAction(a);
+            connect(a, &QAction::triggered, this, [this, pick = choices[i].second]() { pick(); filterChanged(); });
+        }
+    };
+    group(tr("Look in"), { { tr("File Names"), [this]() { m_filter.contents = false; } },
+                           { tr("Text Inside Files"), [this]() { m_filter.contents = true; } } }, m_filter.contents);
+
+    auto sub = [this](const QString &title, const QList<QPair<QString, std::function<void()>>> &choices, int current) {
+        QMenu *menu = m_filterMenu->addMenu(current > 0 ? QString("%1: %2").arg(title, choices[current].first) : title);
+        auto *exclusive = new QActionGroup(menu);
+        for (int i = 0; i < choices.size(); ++i) {
+            QAction *a = menu->addAction(choices[i].first);
+            a->setCheckable(true);
+            a->setChecked(i == current);
+            exclusive->addAction(a);
+            connect(a, &QAction::triggered, this, [this, pick = choices[i].second]() { pick(); filterChanged(); });
+        }
+    };
+    addTitle(tr("Only"));
+
+    QList<QPair<QString, std::function<void()>>> types { { tr("Any Type"), [this]() { m_filter.category = -1; } } };
+    int at = 0;
+    for (const auto &[label, category] : { std::pair { tr("Folders"), FileCategory::Folder }, { tr("Documents"), FileCategory::Document },
+             { tr("Images"), FileCategory::Image }, { tr("Audio"), FileCategory::Audio }, { tr("Videos"), FileCategory::Video },
+             { tr("Archives"), FileCategory::Archive }, { tr("Code"), FileCategory::Code }, { tr("Programs"), FileCategory::Program } }) {
+        if (m_filter.category == int(category)) at = types.size();
+        types.append({ label, [this, c = int(category)]() { m_filter.category = c; } });
+    }
+    sub(tr("Type"), types, at);
+
+    QList<QPair<QString, std::function<void()>>> dates;
+    at = 0;
+    for (const auto &[label, days] : { std::pair { tr("Any Time"), 0 }, { tr("Today"), 1 }, { tr("Last 7 Days"), 7 }, { tr("Last 30 Days"), 30 }, { tr("Last 365 Days"), 365 } }) {
+        if (m_filter.days == days) at = dates.size();
+        dates.append({ label, [this, d = days]() { m_filter.days = d; } });
+    }
+    sub(tr("Modified"), dates, at);
+
+    constexpr qint64 MB = 1024 * 1024;
+    QList<QPair<QString, std::function<void()>>> sizes;
+    at = 0;
+    struct Range { QString label; qint64 min, max; };
+    for (const Range &range : { Range { tr("Any Size"), 0, 0 }, { tr("Under 1 MB"), 0, MB }, { tr("1 to 100 MB"), MB, 100 * MB },
+                                { tr("Over 100 MB"), 100 * MB, 0 }, { tr("Over 1 GB"), 1024 * MB, 0 } }) {
+        if (m_filter.minSize == range.min && m_filter.maxSize == range.max) at = sizes.size();
+        sizes.append({ range.label, [this, range]() { m_filter.minSize = range.min; m_filter.maxSize = range.max; } });
+    }
+    sub(tr("Size"), sizes, at);
+
+    if (!m_filter.isActive()) return;
+    m_filterMenu->addSeparator();
+    connect(m_filterMenu->addAction(tr("Clear Options")), &QAction::triggered, this, [this]() { m_filter = {}; filterChanged(); });
+}
+
+void SearchBarWidget::filterChanged() {
+    m_filterBtn->setChecked(m_filter.isActive());
+    m_lineEdit->setPlaceholderText(m_filter.contents ? tr("Text to look for inside files") : tr("Filter by name"));
+    QMetaObject::invokeMethod(this, &SearchBarWidget::buildFilterMenu, Qt::QueuedConnection);   // not while one of its actions is running
+    m_lineEdit->setFocus();
+    refreshLook();
+    emit searchChanged(m_lineEdit->text(), m_regexBtn->isChecked());
+}
+
+void SearchBarWidget::clearFilter() {
+    if (!m_filter.isActive()) return;
+    m_filter = {};
+    m_filterBtn->setChecked(false);
+    m_lineEdit->setPlaceholderText(tr("Filter by name"));
+    QMetaObject::invokeMethod(this, &SearchBarWidget::buildFilterMenu, Qt::QueuedConnection);
+}
+
+void SearchBarWidget::setBusy(bool busy) {
+    m_busy = busy;
+    if (!isActive()) return;
+    if (busy && m_countText.isEmpty()) m_matchCountLabel->setText(tr("Searching…"));
+    else m_matchCountLabel->setText(m_countText + (busy ? "…" : ""));
+    m_matchCountLabel->setVisible(busy || !m_countText.isEmpty());
 }
 
 // Focus ring, icon tint and the ✕ meaning all follow the current state.
@@ -103,22 +218,26 @@ void SearchBarWidget::activate() {
 }
 
 void SearchBarWidget::deactivate() {
+    clearFilter();
+    m_busy = false;
+    m_countText.clear();
     m_lineEdit->clear();
     m_matchCountLabel->hide();
     refreshLook();
 }
 
 bool SearchBarWidget::isActive() const {
-    return isVisible() && !m_lineEdit->text().isEmpty();
+    return isVisible() && (!m_lineEdit->text().isEmpty() || m_filter.narrows());
 }
 
 void SearchBarWidget::updateMatchCount(int matchCount, int totalCount) {
-    if (m_lineEdit->text().isEmpty()) { m_matchCountLabel->hide(); return; }
+    if (m_lineEdit->text().isEmpty() && !m_filter.narrows()) { m_countText.clear(); m_matchCountLabel->hide(); return; }
     QString text;
-    if (matchCount == 0) text = tr("No matches");
+    if (matchCount == 0) text = m_busy ? tr("Searching") : tr("No matches");
     else if (matchCount == totalCount) text = matchCount == 1 ? tr("1 match") : tr("%1 matches").arg(matchCount);   // deep search: hits only
     else text = QString("%1 / %2").arg(matchCount).arg(totalCount);
-    m_matchCountLabel->setText(text);
+    m_countText = text;
+    m_matchCountLabel->setText(text + (m_busy ? "…" : ""));
     m_matchCountLabel->setToolTip(tr("%1 of %2 items match").arg(matchCount).arg(totalCount));
     m_matchCountLabel->setProperty("empty", matchCount == 0);
     m_matchCountLabel->style()->unpolish(m_matchCountLabel);

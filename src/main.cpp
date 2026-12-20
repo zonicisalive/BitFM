@@ -27,6 +27,9 @@
 #include "PortalBackend.h"
 #include "FileManager1Service.h"
 #include "UserEnvironment.h"
+#include "AccessibleNames.h"
+#include "FileJob.h"
+#include "Translation.h"
 
 // Qt calls qFatal() when it cannot reach a display, which dumps core. The portal service is
 // started at login and can win the race against the compositor, so check first and step aside
@@ -71,6 +74,8 @@ int main(int argc, char *argv[]) {
     app.setApplicationVersion("1.0.0");
     app.setOrganizationName("BitFM");
     app.setDesktopFileName("bitfm");
+    Translation::install(app);
+    app.installEventFilter(new AccessibleNames(&app));
     
     QCommandLineParser parser;
     parser.setApplicationDescription(QObject::tr("BitFM — Modern Linux File Manager & File Chooser"));
@@ -165,6 +170,15 @@ int main(int argc, char *argv[]) {
         return true;
     };
 
+    // Closing the dialog must not end the process while files it pasted are still being copied.
+    const bool picking = parser.isSet(saveOption) || parser.isSet(openOption) || parser.isSet(folderOption);
+    if (picking && qEnvironmentVariableIsEmpty("BITFM_SCREENSHOT")) app.setQuitOnLastWindowClosed(false);
+    auto pick = [](QDialog &dlg) {
+        const bool accepted = dlg.exec() == QDialog::Accepted;
+        JobQueue::instance().waitUntilIdle();
+        return accepted;
+    };
+
     if (parser.isSet(saveOption)) {
         QString defaultName = "Untitled";
         QString folderPath;
@@ -180,7 +194,7 @@ int main(int argc, char *argv[]) {
         FilePickerDialog dlg(PickerMode::SaveFile, folderPath, defaultName);
         if (!filter.isEmpty()) dlg.setFilter(filter);
         if (grabDialog(dlg)) return 0;
-        if (dlg.exec() == QDialog::Accepted) {
+        if (pick(dlg)) {
             std::cout << qUtf8Printable(dlg.selectedPath()) << std::endl;
             return 0;
         }
@@ -190,7 +204,7 @@ int main(int argc, char *argv[]) {
         if (parser.isSet(multipleOption)) dlg.setMultipleSelection(true);
         if (!filter.isEmpty()) dlg.setFilter(filter);
         if (grabDialog(dlg)) return 0;
-        if (dlg.exec() == QDialog::Accepted) {
+        if (pick(dlg)) {
             QStringList chosen = dlg.selectedPaths();
             for (const QString &p : chosen) {
                 std::cout << qUtf8Printable(p) << std::endl;
@@ -201,7 +215,7 @@ int main(int argc, char *argv[]) {
     } else if (parser.isSet(folderOption)) {
         FilePickerDialog dlg(PickerMode::ChooseFolder, initialPath);
         if (grabDialog(dlg)) return 0;
-        if (dlg.exec() == QDialog::Accepted) {
+        if (pick(dlg)) {
             std::cout << qUtf8Printable(dlg.selectedPath()) << std::endl;
             return 0;
         }

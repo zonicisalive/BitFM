@@ -4,6 +4,9 @@
 #include <QLineEdit>
 #include <QLabel>
 #include <QToolButton>
+#include "VfsTypes.h"
+
+class QMenu;
 
 class SearchBarWidget : public QWidget {
     Q_OBJECT
@@ -16,6 +19,8 @@ public:
     bool isActive() const;
 
     void updateMatchCount(int matchCount, int totalCount);
+    void setBusy(bool busy);                 // a search is still going through subfolders
+    const SearchFilter& filter() const { return m_filter; }
 
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
@@ -36,6 +41,14 @@ private slots:
 
 private:
     void refreshLook();
+    void buildFilterMenu();
+    void clearFilter();
+    void filterChanged();
+    SearchFilter m_filter;
+    bool m_busy = false;
+    QString m_countText;
+    QToolButton *m_filterBtn;
+    QMenu *m_filterMenu;
     QWidget *m_frame;
     QLabel *m_iconLabel;
     QLineEdit *m_lineEdit;

@@ -252,9 +252,9 @@ void FilePropertiesDialog::setupUi() {
 
     m_applyBtn = new QPushButton(tr("Apply Changes"), card);
     m_applyBtn->setStyleSheet(ThemeManager::css(QString(
-        "QPushButton { background: %1; color: #1e1e2e; font-weight: 600; border-radius: 6px; padding: 6px 16px; }"
+        "QPushButton { background: %1; color: %3; font-weight: 600; border-radius: 6px; padding: 6px 16px; }"
         "QPushButton:hover { background: %2; }"
-    ).arg(ThemeManager::ACCENT).arg(ThemeManager::ACCENT_PRESS)));
+    ).arg(ThemeManager::ACCENT, ThemeManager::ACCENT_PRESS, ThemeManager::ON_ACCENT)));
     connect(m_applyBtn, &QPushButton::clicked, this, &FilePropertiesDialog::onApplyPermissions);
     footerLayout->addWidget(m_applyBtn);
 

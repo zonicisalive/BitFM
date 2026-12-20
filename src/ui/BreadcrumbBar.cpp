@@ -1,4 +1,5 @@
 #include "BreadcrumbBar.h"
+#include "Archive.h"
 #include "ThemeManager.h"
 #include "GitStatusProvider.h"
 #include "UserEnvironment.h"
@@ -16,7 +17,9 @@
 #include <QGuiApplication>
 #include <QClipboard>
 #include <QProcess>
+#include <QAbstractItemView>
 #include <QApplication>
+#include <QClipboard>
 #include <QStyle>
 
 // Completes "~/Doc" as well as absolute paths.
@@ -87,6 +90,9 @@ BreadcrumbBar::BreadcrumbBar(QWidget *parent)
 
     connect(m_pathEdit, &QLineEdit::returnPressed, this, &BreadcrumbBar::onPathEntered);
     connect(m_pathEdit, &QLineEdit::textChanged, this, &BreadcrumbBar::onTextChanged);
+    connect(m_pathEdit, &QLineEdit::textEdited, this, [this](const QString &text) {
+        if (isPastedLocation(text)) QTimer::singleShot(0, this, &BreadcrumbBar::onPathEntered);   // after the completer has had its turn
+    });
     m_pathEdit->installEventFilter(this);
 
     connect(&GitStatusProvider::instance(), &GitStatusProvider::branchUpdated, this, [this](const QString &dir, const QString &, bool) {
@@ -117,7 +123,7 @@ void BreadcrumbBar::applyStyles() {
         "QToolButton[more='true']::menu-indicator { image: none; width: 0; }"
     ).arg(ThemeManager::BG_BASE, ThemeManager::BORDER, ThemeManager::TEXT_PRIMARY, ThemeManager::TEXT_SECONDARY,
           ThemeManager::ACCENT, ThemeManager::ACCENT_SOFT, ThemeManager::DANGER, r, ThemeManager::TEXT_MUTED)
-     .arg(QColor(ThemeManager::ACCENT).lightness() > 140 ? "#101014" : "#ffffff");   // opaque: BG_BASE may be rgba
+     .arg(ThemeManager::ON_ACCENT);   // opaque: BG_BASE may be rgba
     setStyleSheet(ThemeManager::css(sheet));
     m_editIcon->setPixmap(ThemeManager::tintedIcon("document-edit", "edit-rename", QColor(ThemeManager::ACCENT)));   // same accent glyph as the search bar
     rebuildBreadcrumbs();
@@ -153,9 +159,18 @@ void BreadcrumbBar::activateEditMode() {
     m_pathEdit->setFocus();
 }
 
+bool BreadcrumbBar::isPastedLocation(const QString &text) {
+    if (!UserEnvironment::looksLikePath(text)) return false;
+    const QClipboard *clipboard = QGuiApplication::clipboard();
+    const QString t = text.trimmed();
+    if (t != clipboard->text().trimmed() && (!clipboard->supportsSelection() || t != clipboard->text(QClipboard::Selection).trimmed())) return false;
+    return QFileInfo::exists(UserEnvironment::resolveTypedPath(t, "/"));
+}
+
 void BreadcrumbBar::editPath(const QString &text) {
     activateEditMode();
     m_pathEdit->setText(text);
+    if (isPastedLocation(text)) { onPathEntered(); return; }
     m_pathEdit->deselect();
     m_pathEdit->end(false);
     if (QCompleter *c = m_pathEdit->completer()) { c->setCompletionPrefix(text); c->complete(); }
@@ -163,6 +178,7 @@ void BreadcrumbBar::editPath(const QString &text) {
 
 void BreadcrumbBar::activateBreadcrumbMode() {
     setErrorStyle(false);
+    if (QCompleter *c = m_pathEdit->completer()) c->popup()->hide();
     m_stackedWidget->setCurrentWidget(m_breadcrumbContainer);
 }
 
@@ -187,6 +203,12 @@ void BreadcrumbBar::navigate(const QString &path) {
 void BreadcrumbBar::onPathEntered() {
     QString targetPath = m_pathEdit->text().trimmed();
     if (targetPath.isEmpty()) return;
+
+    if (targetPath == m_currentPath || (Archive::isPath(targetPath) && Archive::splitPath(targetPath, nullptr))) {
+        activateBreadcrumbMode();
+        if (targetPath != m_currentPath) navigate(targetPath);
+        return;
+    }
 
     // Virtual places (recent:, tags:) are not a base for relative paths.
     const QString base = m_currentPath.startsWith('/') ? m_currentPath : UserEnvironment::realUserHome();
@@ -213,15 +235,25 @@ void BreadcrumbBar::onPathEntered() {
     emit pathChanged(info.isDir() ? m_currentPath : candidate);
 }
 
-QList<BreadcrumbBar::Crumb> BreadcrumbBar::crumbsForPath() const {
+QList<BreadcrumbBar::Crumb> BreadcrumbBar::crumbsFor(const QString &p) const {
     QList<Crumb> out;
-    const QString p = m_currentPath;
     if (p == "recent:" || p == "recent://") return { { tr("Recent"), "recent:" } };
     if (p == "tags:" || p == "tags://" || p == "tag:" || p == "tag://") return { { tr("Tags"), "tags:" } };
     if (p.startsWith("tag:")) {
         const QString tagName = p.mid(4);
         const TagInfo t = TagManager::tagByName(tagName);
         return { { tr("Tags"), "tags:" }, { t.displayName.isEmpty() ? tagName : t.displayName, p } };
+    }
+    QString archive, inner;
+    if (Archive::splitPath(p, &archive, &inner)) {          // the folders down to the archive, then those in it
+        out = crumbsFor(QFileInfo(archive).absolutePath());
+        out << Crumb{ QFileInfo(archive).fileName(), Archive::makePath(archive) };
+        QString at;
+        for (const QString &part : inner.split('/', Qt::SkipEmptyParts)) {
+            at += (at.isEmpty() ? "" : "/") + part;
+            out << Crumb{ part, Archive::makePath(archive, at) };
+        }
+        return out;
     }
     const QString home = UserEnvironment::realUserHome();
     QString rest = p;
@@ -262,7 +294,7 @@ void BreadcrumbBar::rebuildBreadcrumbs() {
     m_dropTarget = nullptr;
     if (m_currentPath.isEmpty()) return;
 
-    const QList<Crumb> crumbs = crumbsForPath();
+    const QList<Crumb> crumbs = crumbsFor(m_currentPath);
     const QString first = crumbs.first().path;
     const QString iconName = first == "recent:" ? "document-open-recent" : first == "tags:" ? "tag"
                            : first == "/" ? "drive-harddisk" : "user-home";
@@ -283,17 +315,18 @@ void BreadcrumbBar::rebuildBreadcrumbs() {
         }
     }
     auto *menuBtn = new QToolButton(m_breadcrumbContainer);
-    menuBtn->setText("⋮");
+    menuBtn->setIcon(ThemeManager::glyph("view-more", "open-menu"));
+    menuBtn->setIconSize(QSize(14, 14));
     menuBtn->setProperty("more", true);
     menuBtn->setToolTip(tr("Location options"));
     menuBtn->setFixedSize(22, 22);
     menuBtn->setCursor(Qt::PointingHandCursor);
     menuBtn->setPopupMode(QToolButton::InstantPopup);
     QMenu *pMenu = new QMenu(menuBtn);
-    connect(pMenu->addAction(QIcon::fromTheme("document-edit"), tr("Edit Location") + "\tCtrl+L"), &QAction::triggered, this, &BreadcrumbBar::activateEditMode);
-    connect(pMenu->addAction(QIcon::fromTheme("edit-copy"), tr("Copy Path")), &QAction::triggered, this, [this]() { QGuiApplication::clipboard()->setText(m_currentPath); });
-    connect(pMenu->addAction(QIcon::fromTheme("utilities-terminal"), tr("Open Terminal Here")), &QAction::triggered, this, [this]() {
-        for (const QString &t : { "foot", "kitty", "ptyxis", "alacritty", "gnome-terminal", "konsole", "xterm" })
+    connect(pMenu->addAction(ThemeManager::glyph("document-edit"), tr("Edit Location") + "\tCtrl+L"), &QAction::triggered, this, &BreadcrumbBar::activateEditMode);
+    connect(pMenu->addAction(ThemeManager::glyph("edit-copy"), tr("Copy Path")), &QAction::triggered, this, [this]() { QGuiApplication::clipboard()->setText(m_currentPath); });
+    connect(pMenu->addAction(ThemeManager::glyph("utilities-terminal"), tr("Open Terminal Here")), &QAction::triggered, this, [this]() {
+        for (const char *t : { "foot", "kitty", "ptyxis", "alacritty", "gnome-terminal", "konsole", "xterm" })
             if (QProcess::startDetached(t, {}, m_currentPath)) return;
     });
     menuBtn->setMenu(pMenu);
@@ -338,7 +371,7 @@ void BreadcrumbBar::rebuildBreadcrumbs() {
         QMenu *hidden = new QMenu(more);
         for (int i = 0; i < firstShown; ++i) {
             const QString path = crumbs[i].path;
-            connect(hidden->addAction(QIcon::fromTheme(i == 0 ? iconName : "folder"), crumbs[i].label), &QAction::triggered, this, [this, path]() { navigate(path); });
+            connect(hidden->addAction(ThemeManager::glyph(i == 0 ? iconName : "folder"), crumbs[i].label), &QAction::triggered, this, [this, path]() { navigate(path); });
         }
         more->setMenu(hidden);
         m_breadcrumbLayout->addWidget(more);
@@ -401,11 +434,11 @@ void BreadcrumbBar::dropEvent(QDropEvent *event) {
 void BreadcrumbBar::showCrumbMenu(QToolButton *btn, const QPoint &globalPos) {
     const QString path = btn->property("fullPath").toString();
     QMenu menu(this);
-    connect(menu.addAction(QIcon::fromTheme("tab-new"), tr("Open in New Tab")), &QAction::triggered, this, [this, path]() { emit openInNewTabRequested(path); });
-    connect(menu.addAction(QIcon::fromTheme("edit-copy"), tr("Copy Path")), &QAction::triggered, this, [path]() { QGuiApplication::clipboard()->setText(path); });
+    connect(menu.addAction(ThemeManager::glyph("tab-new"), tr("Open in New Tab")), &QAction::triggered, this, [this, path]() { emit openInNewTabRequested(path); });
+    connect(menu.addAction(ThemeManager::glyph("edit-copy"), tr("Copy Path")), &QAction::triggered, this, [path]() { QGuiApplication::clipboard()->setText(path); });
     if (path.startsWith('/')) {
-        connect(menu.addAction(QIcon::fromTheme("utilities-terminal"), tr("Open Terminal Here")), &QAction::triggered, this, [path]() {
-            for (const QString &t : { "foot", "kitty", "ptyxis", "alacritty", "gnome-terminal", "konsole", "xterm" })
+        connect(menu.addAction(ThemeManager::glyph("utilities-terminal"), tr("Open Terminal Here")), &QAction::triggered, this, [path]() {
+            for (const char *t : { "foot", "kitty", "ptyxis", "alacritty", "gnome-terminal", "konsole", "xterm" })
                 if (QProcess::startDetached(t, {}, path)) return;
         });
     }
@@ -422,9 +455,12 @@ bool BreadcrumbBar::eventFilter(QObject *watched, QEvent *event) {
             activateBreadcrumbMode();
             return true;
         }
-        // The completion popup taking focus is not the user leaving the editor.
-        if (event->type() == QEvent::FocusOut && static_cast<QFocusEvent*>(event)->reason() != Qt::PopupFocusReason)
-            activateBreadcrumbMode();
+        // The completion popup taking focus is not the user leaving the editor. Wayland compositors
+        // report it as the whole window losing focus, just like switching windows for a moment.
+        if (event->type() == QEvent::FocusOut) {
+            const Qt::FocusReason reason = static_cast<QFocusEvent*>(event)->reason();
+            if (reason != Qt::PopupFocusReason && reason != Qt::ActiveWindowFocusReason) activateBreadcrumbMode();
+        }
         return QWidget::eventFilter(watched, event);
     }
     auto *btn = qobject_cast<QToolButton*>(watched);

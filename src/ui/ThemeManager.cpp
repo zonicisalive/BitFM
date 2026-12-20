@@ -1,4 +1,8 @@
 #include "ThemeManager.h"
+#include <cmath>
+#include <QMenu>
+#include <QPixmapCache>
+#include <QIconEngine>
 #include <QPainter>
 #include <QRegularExpression>
 #include <memory>
@@ -33,6 +37,8 @@ QString ThemeManager::ACCENT         = "#00ff9f";
 QString ThemeManager::ACCENT_PRESS   = "#00dd88";
 QString ThemeManager::ACCENT_SOFT    = "rgba(0, 255, 159, 0.16)";
 QString ThemeManager::ACCENT_SOFT_PRESS = "rgba(0, 255, 159, 0.28)";
+QString ThemeManager::ON_ACCENT      = "#101014";
+QString ThemeManager::ON_SELECTION   = "#ffffff";
 QString ThemeManager::TEXT_PRIMARY   = "#ffffff";
 QString ThemeManager::TEXT_SECONDARY = "#a0a0b0";
 QString ThemeManager::TEXT_MUTED     = "#606075";
@@ -119,7 +125,7 @@ ThemeColors ThemeManager::getThemeColors(AppTheme theme) {
             c.accentPress = "#00dd88";
             c.textPrimary = "#ffffff";
             c.textSecondary = "#a0a0b0";
-            c.textMuted = "#606075";
+            c.textMuted = "#757589";
             c.border = "#282830";
             c.borderFocus = "#00ff9f";
             c.success = "#00ff9f";
@@ -137,10 +143,10 @@ ThemeColors ThemeManager::getThemeColors(AppTheme theme) {
             c.bgHover = "#232e44";
             c.bgSelection = "#183e66";
             c.accent = "#00e5ff";
-            c.accentPress = "#ff007f";
+            c.accentPress = "#00b9cf";
             c.textPrimary = "#e8f0fe";
             c.textSecondary = "#94a3b8";
-            c.textMuted = "#53637e";
+            c.textMuted = "#66789a";
             c.border = "#23324d";
             c.borderFocus = "#00e5ff";
             c.success = "#00ff9f";
@@ -179,7 +185,7 @@ ThemeColors ThemeManager::getThemeColors(AppTheme theme) {
             c.bgHover = "#504945";
             c.bgSelection = "#5f4e3b";
             c.accent = "#fe8019";
-            c.accentPress = "#fabd2f";
+            c.accentPress = "#d65d0e";
             c.textPrimary = "#ebdbb2";
             c.textSecondary = "#d5c4a1";
             c.textMuted = "#928374";
@@ -200,11 +206,11 @@ ThemeColors ThemeManager::getThemeColors(AppTheme theme) {
             c.bgHover = "#44475a";
             c.bgSelection = "#44475a";
             c.accent = "#bd93f9";
-            c.accentPress = "#ff79c6";
+            c.accentPress = "#a67bf0";
             c.textPrimary = "#f8f8f2";
             c.textSecondary = "#bfbfbf";
             c.textMuted = "#6272a4";
-            c.border = "#6272a4";
+            c.border = "#44475a";
             c.borderFocus = "#bd93f9";
             c.success = "#50fa7b";
             c.warning = "#f1fa8c";
@@ -221,7 +227,7 @@ ThemeColors ThemeManager::getThemeColors(AppTheme theme) {
             c.bgHover = "#312f44";
             c.bgSelection = "#403d52";
             c.accent = "#ebbcba";
-            c.accentPress = "#f6c177";
+            c.accentPress = "#d7a3a1";
             c.textPrimary = "#e0def4";
             c.textSecondary = "#908caa";
             c.textMuted = "#6e6a86";
@@ -245,7 +251,7 @@ ThemeColors ThemeManager::getThemeColors(AppTheme theme) {
             c.accentPress = "#388bfd";
             c.textPrimary = "#c9d1d9";
             c.textSecondary = "#8b949e";
-            c.textMuted = "#484f58";
+            c.textMuted = "#6e7681";
             c.border = "#30363d";
             c.borderFocus = "#58a6ff";
             c.success = "#3fb950";
@@ -266,7 +272,7 @@ ThemeColors ThemeManager::getThemeColors(AppTheme theme) {
             c.accentPress = "#1d4ed8";
             c.textPrimary = "#111827";
             c.textSecondary = "#4b5563";
-            c.textMuted = "#9ca3af";
+            c.textMuted = "#7b8494";
             c.border = "#d1d5db";
             c.borderFocus = "#2563eb";
             c.success = "#16a34a";
@@ -381,11 +387,120 @@ int ThemeManager::baseFontSize() {
 
 // One regex pass per stylesheet string; only runs when a theme/token changes.
 QPixmap ThemeManager::tintedIcon(const QString &name, const QString &fallback, const QColor &color, int px) {
-    QPixmap pix = QIcon::fromTheme(name, QIcon::fromTheme(fallback)).pixmap(px, px);
+    QPixmap pix = QIcon::fromTheme(name, QIcon::fromTheme(fallback)).pixmap(QSize(px, px), qApp->devicePixelRatio());
     QPainter p(&pix);
     p.setCompositionMode(QPainter::CompositionMode_SourceIn);
     p.fillRect(pix.rect(), color);
     return pix;
+}
+
+namespace {
+class GlyphEngine : public QIconEngine {
+public:
+    GlyphEngine(const QString &name, const QString &fallback, bool accentWhenOn) : m_name(name), m_fallback(fallback), m_accentWhenOn(accentWhenOn) {}
+    QIconEngine *clone() const override { return new GlyphEngine(*this); }
+    bool isNull() override { return source().isNull(); }
+
+    // `size` is in device pixels.
+    QPixmap pixmap(const QSize &size, QIcon::Mode mode, QIcon::State state) override {
+        QColor color(mode == QIcon::Selected ? ThemeManager::ON_SELECTION
+                     : mode == QIcon::Disabled ? ThemeManager::TEXT_MUTED
+                     : state == QIcon::On && m_accentWhenOn ? ThemeManager::ACCENT
+                     : mode == QIcon::Active ? ThemeManager::TEXT_PRIMARY : ThemeManager::TEXT_SECONDARY);
+        if (mode == QIcon::Disabled) color.setAlphaF(0.55f);
+        const QString key = QString("glyph:%1:%2:%3:%4x%5:%6").arg(QIcon::themeName(), m_name, m_fallback)
+                                .arg(size.width()).arg(size.height()).arg(color.name(QColor::HexArgb));
+        QPixmap pix;
+        if (QPixmapCache::find(key, &pix)) return pix;
+        pix = source().pixmap(size, 1.0);
+        if (isFlat(pix)) {
+            QPainter p(&pix);
+            p.setCompositionMode(QPainter::CompositionMode_SourceIn);
+            p.fillRect(pix.rect(), color);
+        }
+        QPixmapCache::insert(key, pix);
+        return pix;
+    }
+    void paint(QPainter *painter, const QRect &rect, QIcon::Mode mode, QIcon::State state) override {
+        const qreal dpr = painter->device()->devicePixelRatio();
+        QPixmap pix = pixmap((QSizeF(rect.size()) * dpr).toSize(), mode, state);
+        pix.setDevicePixelRatio(dpr);
+        const QSizeF s = pix.deviceIndependentSize();
+        painter->drawPixmap(QPointF(rect.x() + (rect.width() - s.width()) / 2, rect.y() + (rect.height() - s.height()) / 2), pix);
+    }
+
+private:
+    QIcon source() const {
+        for (const QString &n : { m_name, m_fallback }) {
+            if (n.isEmpty()) continue;
+            for (const QString &candidate : { n + "-symbolic", n }) {
+                const QIcon icon = QIcon::fromTheme(candidate);
+                if (!icon.isNull()) return icon;
+            }
+        }
+        return QIcon();
+    }
+    // Some icon sets have no plain version of an icon. Tinting a full-colour one would leave a blob.
+    static bool isFlat(const QPixmap &pix) {
+        const QImage img = pix.toImage().convertToFormat(QImage::Format_ARGB32);
+        QRgb first = 0;
+        for (int y = 0; y < img.height(); ++y) {
+            const QRgb *line = reinterpret_cast<const QRgb*>(img.constScanLine(y));
+            for (int x = 0; x < img.width(); ++x) {
+                if (qAlpha(line[x]) < 128) continue;
+                if (!first) first = line[x];
+                if (qAbs(qRed(line[x]) - qRed(first)) + qAbs(qGreen(line[x]) - qGreen(first)) + qAbs(qBlue(line[x]) - qBlue(first)) > 90) return false;
+            }
+        }
+        return true;
+    }
+    QString m_name, m_fallback;
+    bool m_accentWhenOn;
+};
+}
+
+QIcon ThemeManager::glyph(const QString &name, const QString &fallback, bool accentWhenOn) {
+    return QIcon(new GlyphEngine(name, fallback, accentWhenOn));
+}
+
+void ThemeManager::styled(QWidget *widget, std::function<QString()> sheet) {
+    auto apply = [widget, sheet = std::move(sheet)]() { widget->setStyleSheet(css(sheet())); };
+    apply();
+    connect(&instance(), &ThemeManager::themeChanged, widget, apply);
+}
+
+QString ThemeManager::mix(const QString &over, const QString &under, double amount) {
+    const QColor a = toColor(over), b = toColor(under);
+    auto part = [amount](int x, int y) { return qRound(x * amount + y * (1 - amount)); };
+    return QColor(part(a.red(), b.red()), part(a.green(), b.green()), part(a.blue(), b.blue())).name();
+}
+
+QString ThemeManager::readableOn(const QString &background) {
+    const QColor c = toColor(background);
+    auto linear = [](float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
+    const float luminance = 0.2126f * linear(c.redF()) + 0.7152f * linear(c.greenF()) + 0.0722f * linear(c.blueF());
+    return luminance > 0.3f ? "#101014" : "#ffffff";
+}
+
+QString ThemeManager::fieldColor() { return isDark() ? BG_OVERLAY : BG_BASE; }   // a grey field on a light theme looks disabled
+
+bool ThemeManager::isDark() { return toColor(BG_SURFACE).lightness() < 128; }
+
+QString ThemeManager::inkHtml(QString html) {
+    if (isDark()) return html;
+    static const QRegularExpression hex("color: (#[0-9a-fA-F]{6})");
+    for (qsizetype at = 0;;) {
+        const auto m = hex.match(html, at);
+        if (!m.hasMatch()) return html;
+        html.replace(m.capturedStart(1), 7, ink(m.captured(1)));
+        at = m.capturedEnd();
+    }
+}
+
+QString ThemeManager::ink(const QString &pastel) {
+    const QColor c(pastel);
+    if (isDark() || c.lightnessF() < 0.36f) return pastel;
+    return QColor::fromHslF(qMax(0.0f, c.hslHueF()), c.hslSaturationF(), 0.36f).name();
 }
 
 QString ThemeManager::css(const QString &sheet) {
@@ -455,6 +570,8 @@ void ThemeManager::updateStaticColors(const ThemeColors &c) {
     ACCENT_PRESS   = c.accentPress;
     ACCENT_SOFT    = hexToRgba(c.accent, 0.16);
     ACCENT_SOFT_PRESS = hexToRgba(c.accent, 0.28);
+    ON_ACCENT      = readableOn(c.accent);
+    ON_SELECTION   = readableOn(c.bgSelection);
     TEXT_PRIMARY   = c.textPrimary;
     TEXT_SECONDARY = c.textSecondary;
     TEXT_MUTED     = c.textMuted;
@@ -481,8 +598,9 @@ QString ThemeManager::getModernStyleSheet(const ThemeColors &c, double opacity, 
     }
     QString sheet = QString(
         /* ─── Base Window ─── */
-        "QMainWindow, QWidget {"
-        "  background-color: %1;"
+        // Only windows have a ground. Plain widgets stay clear, or each one leaves a patch on its panel.
+        "QMainWindow { background-color: %1; }"
+        "QWidget {"
         "  color: %2;"
         "  font-size: 13px;"
         "}"
@@ -511,8 +629,8 @@ QString ThemeManager::getModernStyleSheet(const ThemeColors &c, double opacity, 
         "  color: %2;"
         "}"
         "QMenuBar::item:pressed {"
-        "  background-color: %9;"
-        "  color: #ffffff;"
+        "  background-color: %16;"
+        "  color: %2;"
         "}"
 
         /* ─── Splitter ─── */
@@ -554,13 +672,12 @@ QString ThemeManager::getModernStyleSheet(const ThemeColors &c, double opacity, 
         "  border: 1px solid transparent;"
         "}"
         "QToolButton:checked {"
-        "  background-color: %9;"
-        "  color: #ffffff;"
-        "  border: 1px solid %4;"
+        "  background-color: %15;"
+        "  color: %4;"
         "}"
         "QPushButton[class='accent'] {"
         "  background-color: %4;"
-        "  color: %1;"
+        "  color: %17;"
         "  font-weight: 600;"
         "  border-radius: 7px;"
         "  border: none;"
@@ -577,10 +694,11 @@ QString ThemeManager::getModernStyleSheet(const ThemeColors &c, double opacity, 
         "  border-radius: 8px;"
         "  padding: 6px 12px;"
         "  font-size: 13px;"
-        "  selection-background-color: %9;"
+        "  selection-background-color: %4;"
+        "  selection-color: %17;"
         "}"
         "QLineEdit:focus {"
-        "  border: 1.5px solid %4;"
+        "  border: 1px solid %4;"
         "  background-color: %11;"
         "}"
         "QLineEdit:read-only {"
@@ -618,17 +736,17 @@ QString ThemeManager::getModernStyleSheet(const ThemeColors &c, double opacity, 
         "}"
         "QListView::item:selected, QTreeView::item:selected {"
         "  background-color: %9;"
-        "  color: %2;"
+        "  color: %18;"
         "  border-radius: 7px;"
         "}"
 
         /* ─── Header ─── */
         "QHeaderView {"
-        "  background-color: %1;"
+        "  background-color: transparent;"
         "  border: none;"
         "}"
         "QHeaderView::section {"
-        "  background-color: %1;"
+        "  background-color: transparent;"
         "  color: %12;"
         "  padding: 7px 12px;"
         "  border: none;"
@@ -716,7 +834,7 @@ QString ThemeManager::getModernStyleSheet(const ThemeColors &c, double opacity, 
         "  font-size: 12.5px;"
         "}"
         "QMenu::item {"
-        "  padding: 6px 18px 6px 26px;"
+        "  padding: 6px 18px 6px 14px;"
         "  border-radius: 6px;"
         "  margin: 1px 3px;"
         "  background-color: transparent;"
@@ -725,11 +843,11 @@ QString ThemeManager::getModernStyleSheet(const ThemeColors &c, double opacity, 
         "  padding-left: 6px;"
         "}"
         "QMenu::item:selected {"
-        "  background-color: %4;"
-        "  color: %1;"
+        "  background-color: %16;"
+        "  color: %2;"
         "}"
         "QMenu::item:disabled {"
-        "  color: %12;"
+        "  color: %19;"
         "}"
         "QMenu::separator {"
         "  height: 1px;"
@@ -822,15 +940,36 @@ QString ThemeManager::getModernStyleSheet(const ThemeColors &c, double opacity, 
         "}"
         "QComboBox::drop-down {"
         "  border: none;"
-        "  padding-right: 8px;"
+        "  width: 26px;"
         "}"
+        "QComboBox::down-arrow { image: url(:/icons/chevron-GROUND.svg); width: 12px; height: 12px; }"
         "QComboBox QAbstractItemView {"
         "  background-color: %14;"
         "  color: %2;"
         "  border: 1px solid %3;"
         "  border-radius: 8px;"
         "  selection-background-color: %9;"
+        "  selection-color: %18;"
         "}"
+
+        /* ─── SpinBox ─── */
+        "QAbstractSpinBox {"
+        "  background-color: %10;"
+        "  color: %2;"
+        "  border: 1px solid %3;"
+        "  border-radius: 7px;"
+        "  padding: 5px 24px 5px 2px;"
+        "  font-size: 12.5px;"
+        "  selection-background-color: %4;"
+        "  selection-color: %17;"
+        "}"
+        "QAbstractSpinBox QLineEdit, QAbstractSpinBox QLineEdit:focus { background: transparent; border: none; padding: 0 0 0 8px; }"
+        "QAbstractSpinBox:hover, QAbstractSpinBox:focus { border: 1px solid %4; }"
+        "QAbstractSpinBox::up-button, QAbstractSpinBox::down-button { subcontrol-origin: border; width: 22px; border: none; background: transparent; }"
+        "QAbstractSpinBox::up-button { subcontrol-position: top right; margin-top: 2px; }"
+        "QAbstractSpinBox::down-button { subcontrol-position: bottom right; margin-bottom: 2px; }"
+        "QAbstractSpinBox::up-arrow { image: url(:/icons/chevron-up-GROUND.svg); width: 10px; height: 10px; }"
+        "QAbstractSpinBox::down-arrow { image: url(:/icons/chevron-GROUND.svg); width: 10px; height: 10px; }"
 
         /* ─── CheckBox & RadioButton ─── */
         "QCheckBox, QRadioButton {"
@@ -840,7 +979,7 @@ QString ThemeManager::getModernStyleSheet(const ThemeColors &c, double opacity, 
         "}"
         "QCheckBox::indicator {"
         "  width: 16px; height: 16px;"
-        "  border: 1px solid %3;"
+        "  border: 1px solid %19;"
         "  border-radius: 4px;"
         "  background: %10;"
         "}"
@@ -854,7 +993,7 @@ QString ThemeManager::getModernStyleSheet(const ThemeColors &c, double opacity, 
         "}"
         "QRadioButton::indicator {"
         "  width: 16px; height: 16px;"
-        "  border: 1px solid %3;"
+        "  border: 1px solid %19;"
         "  border-radius: 8px;"
         "  background: %10;"
         "}"
@@ -870,7 +1009,7 @@ QString ThemeManager::getModernStyleSheet(const ThemeColors &c, double opacity, 
         /* ─── Floating panels: containers never paint over the card ─── */
         "PaneWidget, DirectoryViewTab, FileViewWidget, HeaderBar, SidebarWidget, FileInspectorWidget,"
         "TerminalDrawerWidget, TrashBarWidget, ErrorBannerWidget, QStackedWidget, QTabWidget,"
-        "QScrollArea, QScrollArea > QWidget > QWidget, QAbstractScrollArea::corner,"
+        "QTabBar, QScrollArea, QScrollArea > QWidget > QWidget, QAbstractScrollArea::corner,"
         "QSplitter, #qt_scrollarea_viewport, #qt_scrollarea_hcontainer, #qt_scrollarea_vcontainer {"
         "  background: transparent;"
         "}"
@@ -882,25 +1021,28 @@ QString ThemeManager::getModernStyleSheet(const ThemeColors &c, double opacity, 
         "}"
 
         /* ─── Dialog buttons ─── */
-        "QDialogButtonBox QPushButton, QMessageBox QPushButton {"
+        "QDialogButtonBox QPushButton, QMessageBox QPushButton, ConflictResolutionDialog QPushButton, QPushButton[class='outline'] {"
         "  min-width: 84px;"
         "  padding: 7px 16px;"
         "  border: 1px solid %3;"
         "  border-radius: 8px;"
         "  background-color: %10;"
         "}"
-        "QDialogButtonBox QPushButton:hover, QMessageBox QPushButton:hover {"
+        "QDialogButtonBox QPushButton:hover, QMessageBox QPushButton:hover, ConflictResolutionDialog QPushButton:hover, QPushButton[class='outline']:hover {"
         "  background-color: %15;"
         "  border: 1px solid %4;"
         "}"
-        "QDialogButtonBox QPushButton:pressed, QMessageBox QPushButton:pressed {"
+        "QDialogButtonBox QPushButton:pressed, QMessageBox QPushButton:pressed, ConflictResolutionDialog QPushButton:pressed, QPushButton[class='outline']:pressed {"
         "  background-color: %16;"
         "}"
-        "QDialogButtonBox QPushButton:default, QMessageBox QPushButton:default {"
+        "QDialogButtonBox QPushButton:default, QMessageBox QPushButton:default, ConflictResolutionDialog QPushButton:default {"
         "  background-color: %4;"
-        "  color: %1;"
+        "  color: %17;"
         "  border-color: %4;"
         "  font-weight: 600;"
+        "}"
+        "QDialogButtonBox QPushButton:default:hover, QMessageBox QPushButton:default:hover, ConflictResolutionDialog QPushButton:default:hover {"
+        "  background-color: %8;"
         "}"
 
         /* ─── Tooltip ─── */
@@ -925,17 +1067,21 @@ QString ThemeManager::getModernStyleSheet(const ThemeColors &c, double opacity, 
         bgSelection,        // %7
         c.accentPress,      // %8
         bgSelection,        // %9
-        bgOverlay,          // %10
-        bgOverlay,          // %11
+        c.isDark ? bgOverlay : bgBase,   // %10 fields: white paper on a light theme
+        c.isDark ? bgOverlay : bgBase,   // %11
         c.textSecondary,    // %12
         c.bgSurface,        // %13 opaque popup surface
         c.bgOverlay,        // %14 opaque popup overlay
         hexToRgba(c.accent, 0.16), // %15 hover tint
         hexToRgba(c.accent, 0.28), // %16 pressed tint
+        readableOn(c.accent),      // %17
+        readableOn(c.bgSelection), // %18
+        c.textMuted,               // %19
     };
     for (int i = std::size(args); i >= 1; --i) sheet.replace("%" + QString::number(i), args[i - 1]);
     return sheet
-    .replace("GLYPH", QColor(c.accent).lightness() > 140 ? "dark" : "light");
+    .replace("GROUND", c.isDark ? "dark" : "light")
+    .replace("GLYPH", readableOn(c.accent) == "#ffffff" ? "light" : "dark");
 }
 
 void ThemeManager::setCustomAccent(const QString &accentHex) {
@@ -1009,7 +1155,7 @@ void ThemeManager::setTheme(AppTheme theme) {
         pal.setColor(QPalette::ButtonText,      QColor(c.textPrimary));
         pal.setColor(QPalette::BrightText,      QColor(c.isDark ? "#ffffff" : "#000000"));
         pal.setColor(QPalette::Highlight,       QColor(c.bgSelection));
-        pal.setColor(QPalette::HighlightedText, QColor(c.textPrimary));
+        pal.setColor(QPalette::HighlightedText, QColor(readableOn(c.bgSelection)));
         pal.setColor(QPalette::Link,            QColor(c.accent));
         pal.setColor(QPalette::LinkVisited,     QColor(c.accentPress));
         pal.setColor(QPalette::Mid,             QColor(c.border));
@@ -1077,12 +1223,23 @@ public:
         return obj->inherits("QMenu") || obj->inherits("QComboBoxPrivateContainer") || obj->inherits("QTipLabel");
     }
     bool eventFilter(QObject *obj, QEvent *event) override {
+        // Menus written with the shortcut inside the label ("Copy (Ctrl+C)") line it up at the right.
+        if (event->type() == QEvent::Polish) {
+            if (auto *menu = qobject_cast<QMenu*>(obj)) {
+                static const QRegularExpression keys(R"( \(((?:(?:Ctrl|Shift|Alt)\+.+|F\d{1,2}|Del|Delete))\)$)");
+                for (QAction *a : menu->actions()) {
+                    const auto m = keys.match(a->text());
+                    if (m.hasMatch()) a->setText(a->text().left(m.capturedStart()) + '\t' + m.captured(1));
+                }
+            }
+        }
         if ((event->type() == QEvent::Resize || event->type() == QEvent::Show) && isPopup(obj)) {
             auto *w = static_cast<QWidget*>(obj);
             // Opaque popup surface (a translucent one inherits the window's alpha on the
             // compositor); rounded corners come from a mask instead.
             QPainterPath path;
-            const qreal r = ThemeManager::radius() + 2;
+            // The same radius css() gives the border, or the mask cuts it off at the corners.
+            const qreal r = qRound((obj->inherits("QMenu") ? 10 : obj->inherits("QTipLabel") ? 6 : 8) * ThemeManager::radius() / 6.0);
             path.addRoundedRect(QRectF(w->rect()), r, r);
             w->setMask(QRegion(path.toFillPolygon().toPolygon()));
         }
@@ -1160,7 +1317,7 @@ void ThemeManager::applyCustomTheme(const ThemeColors &c) {
         pal.setColor(QPalette::ButtonText,      QColor(c.textPrimary));
         pal.setColor(QPalette::BrightText,      QColor(c.isDark ? "#ffffff" : "#000000"));
         pal.setColor(QPalette::Highlight,       QColor(c.bgSelection));
-        pal.setColor(QPalette::HighlightedText, QColor(c.textPrimary));
+        pal.setColor(QPalette::HighlightedText, QColor(readableOn(c.bgSelection)));
         pal.setColor(QPalette::Link,            QColor(c.accent));
         pal.setColor(QPalette::LinkVisited,     QColor(c.accentPress));
         pal.setColor(QPalette::Mid,             QColor(c.border));

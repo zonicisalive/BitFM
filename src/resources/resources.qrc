@@ -7,5 +7,13 @@
         <file alias="check-dark.svg">check-dark.svg</file>
         <file alias="dot-light.svg">dot-light.svg</file>
         <file alias="dot-dark.svg">dot-dark.svg</file>
+        <file alias="chevron-up-light.svg">chevron-up-light.svg</file>
+        <file alias="chevron-up-dark.svg">chevron-up-dark.svg</file>
+        <file alias="chevron-light.svg">chevron-light.svg</file>
+        <file alias="chevron-dark.svg">chevron-dark.svg</file>
+    </qresource>
+    <qresource prefix="/translations">
+        <file alias="bitfm_es.ts">translations/bitfm_es.ts</file>
+        <file alias="bitfm_hi.ts">translations/bitfm_hi.ts</file>
     </qresource>
 </RCC>

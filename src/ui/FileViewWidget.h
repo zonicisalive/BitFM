@@ -10,6 +10,7 @@
 #include <QItemSelection>
 #include <QStyledItemDelegate>
 #include <QLabel>
+#include <functional>
 #include "FileSystemModel.h"
 #include "FileFilterProxyModel.h"
 #include "FileOperations.h"
@@ -31,12 +32,17 @@ public:
     static int zoomStep(int size) { return qMax(6, size / 8); } // proportional: 24..192 in ~12 notches
     void fitNameColumn();
     void handleDroppedFiles(const QStringList &sourcePaths, const QString &destDir, Qt::DropAction action);
+    bool commitRename(const QString &path, const QString &newName);   // from the editor in the view
+    void setRenaming(bool on);
+    // Unpacks entries of the archive on show to a private folder, then hands over the real files.
+    void withRealFiles(const QStringList &archivePaths, const std::function<void(const QStringList &files)> &use);
     int gridIconSize() const;
 
     QStringList selectedPaths() const;
     void selectAll();
     void openSelected();
     void focusFirst();
+    void focusView() { if (QAbstractItemView *v = currentActiveView()) v->setFocus(); }
     // In a file dialog letters jump to names and files are handed back instead of launched.
     void setPickerMode(bool on) { m_pickerMode = on; }
     void invertSelection();
@@ -56,6 +62,7 @@ public:
 
 signals:
     void openPathRequested(const QString &path);
+    void locationPasted(const QString &text);      // in a file dialog only
     void openInNewTabRequested(const QString &path);
     void backRequested();
     void forwardRequested();
@@ -105,6 +112,8 @@ private slots:
     // New features slots
     void onExtractHereAction();
     void onExtractToFolderAction();
+    void onExtractToAction();
+    void onCreateArchiveAction();
     void onGitDiffAction();
     void onGitLogAction();
 
@@ -112,6 +121,13 @@ private:
     bool handleKey(QKeyEvent *ke);
     void restoreAfterReload(const QString &path);
     void compressSelected(const QString &format);
+    void showArchiveMenu(QMenu &menu, const QStringList &selected);
+    void addCustomActions(QMenu &menu, const QStringList &selected);
+    bool refuseInArchive();               // says so and returns true where nothing can be changed
+    bool toggleFolderAt(const QPoint &pos);
+    bool unfoldKey(int key);
+    void updateGroupRows();
+    void syncListFeatures();
 
     bool m_pickerMode = false;
     bool m_restoring = false;
@@ -123,6 +139,10 @@ private:
     QString m_springPath;
     QString folderAtViewportPos(QObject *viewport, const QPoint &pos) const;
     QDeadlineTimer m_selectArmed;
+    int m_renaming = 0;                   // name editors alive; a closed one lingers a moment
+    bool m_hadGroups = false;
+    QPoint m_dropPos;                     // where and how the last drop happened
+    Qt::KeyboardModifiers m_dropModifiers;
 
     void setupTableView();
     void setupListView();

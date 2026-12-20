@@ -45,18 +45,19 @@ void OpenWithDialog::setupUi() {
     if (!m_filePaths.isEmpty()) {
         QFileInfo fi(m_filePaths.first());
         QLabel *titleLabel = new QLabel(this);
-        titleLabel->setText(tr("<h3>Open <b>%1</b> with:</h3>").arg(fi.fileName()));
+        titleLabel->setText(tr("<h3>Open <b>%1</b> with:</h3>").arg(fi.fileName().toHtmlEscaped()));
         titleLabel->setStyleSheet(ThemeManager::css("color: " + QString(ThemeManager::TEXT_PRIMARY) + ";"));
         mainLayout->addWidget(titleLabel);
     }
 
     // Search bar
     m_searchEdit = new QLineEdit(this);
-    m_searchEdit->setPlaceholderText(tr("🔍 Search installed applications…"));
+    m_searchEdit->setPlaceholderText(tr("Search installed applications…"));
+    m_searchEdit->addAction(ThemeManager::glyph("edit-find", "system-search"), QLineEdit::LeadingPosition);
     m_searchEdit->setClearButtonEnabled(true);
     m_searchEdit->setStyleSheet(ThemeManager::css(
         "QLineEdit {"
-        "  background-color: " + QString(ThemeManager::BG_OVERLAY) + ";"
+        "  background-color: " + ThemeManager::fieldColor() + ";"
         "  color: " + QString(ThemeManager::TEXT_PRIMARY) + ";"
         "  border: 1px solid " + QString(ThemeManager::BORDER) + ";"
         "  border-radius: 8px;"
@@ -75,7 +76,7 @@ void OpenWithDialog::setupUi() {
     m_appList->setIconSize(QSize(32, 32));
     m_appList->setStyleSheet(ThemeManager::css(
         "QListWidget {"
-        "  background-color: " + QString(ThemeManager::BG_OVERLAY) + ";"
+        "  background-color: " + ThemeManager::fieldColor() + ";"
         "  color: " + QString(ThemeManager::TEXT_PRIMARY) + ";"
         "  border: 1px solid " + QString(ThemeManager::BORDER) + ";"
         "  border-radius: 8px;"
@@ -92,7 +93,7 @@ void OpenWithDialog::setupUi() {
         "}"
         "QListWidget::item:selected {"
         "  background-color: " + QString(ThemeManager::BG_SELECTION) + ";"
-        "  color: #ffffff;"
+        "  color: " + QString(ThemeManager::ON_SELECTION) + ";"
         "}"
     ));
     connect(m_appList, &QListWidget::itemDoubleClicked, this, &OpenWithDialog::onItemDoubleClicked);
@@ -106,7 +107,7 @@ void OpenWithDialog::setupUi() {
     m_customCmdEdit->setPlaceholderText(tr("e.g. mpv, gedit, code"));
     m_customCmdEdit->setStyleSheet(ThemeManager::css(
         "QLineEdit {"
-        "  background-color: " + QString(ThemeManager::BG_OVERLAY) + ";"
+        "  background-color: " + ThemeManager::fieldColor() + ";"
         "  color: " + QString(ThemeManager::TEXT_PRIMARY) + ";"
         "  border: 1px solid " + QString(ThemeManager::BORDER) + ";"
         "  border-radius: 6px;"
@@ -147,13 +148,13 @@ void OpenWithDialog::setupUi() {
     m_openBtn->setStyleSheet(ThemeManager::css(
         "QPushButton {"
         "  background: " + QString(ThemeManager::ACCENT) + ";"
-        "  color: #000000;"
+        "  color: " + QString(ThemeManager::ON_ACCENT) + ";"
         "  border: none;"
         "  border-radius: 7px;"
         "  padding: 7px 22px;"
         "  font-weight: 600;"
         "}"
-        "QPushButton:hover { background: #00e08b; }"
+        "QPushButton:hover { background: " + QString(ThemeManager::ACCENT_PRESS) + "; }"
     ));
     connect(m_openBtn, &QPushButton::clicked, this, &OpenWithDialog::onOpenClicked);
 
@@ -172,7 +173,7 @@ void OpenWithDialog::populateApps() {
 
     // Recommended Apps first
     if (filter.isEmpty() && !m_recommendedApps.isEmpty()) {
-        auto *recHeader = new QListWidgetItem(tr("★ RECOMMENDED APPLICATIONS"));
+        auto *recHeader = new QListWidgetItem(tr("RECOMMENDED APPLICATIONS"));
         recHeader->setFlags(Qt::NoItemFlags);
         recHeader->setForeground(QColor(ThemeManager::ACCENT));
         QFont hFont = recHeader->font();

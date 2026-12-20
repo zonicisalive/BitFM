@@ -1,4 +1,5 @@
 #include "PaneWidget.h"
+#include "Archive.h"
 #include "UserEnvironment.h"
 #include "ThemeManager.h"
 #include "AppSettings.h"
@@ -15,13 +16,13 @@
 class TabCloseButton : public QAbstractButton {
 public:
     explicit TabCloseButton(QWidget *parent = nullptr) : QAbstractButton(parent) {
-        setFixedSize(18, 18);
+        setFixedSize(26, 18);      // the last 8px keep the cross off the rounded end of the tab
         setCursor(Qt::PointingHandCursor);
         setToolTip(tr("Close Tab (Ctrl+W)"));
     }
 
     QSize sizeHint() const override {
-        return QSize(18, 18);
+        return QSize(26, 18);
     }
 
 protected:
@@ -29,25 +30,25 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
 
-        QRect r = rect();
+        const QRect r(0, 0, 18, 18);
 
         if (isDown()) {
-            p.setBrush(QColor(255, 255, 255, 55));
+            p.setBrush(ThemeManager::toColor(ThemeManager::ACCENT_SOFT_PRESS));
             p.setPen(Qt::NoPen);
             p.drawRoundedRect(r, 9, 9);
         } else if (underMouse()) {
-            p.setBrush(QColor(255, 255, 255, 35));
+            p.setBrush(ThemeManager::toColor(ThemeManager::ACCENT_SOFT));
             p.setPen(Qt::NoPen);
             p.drawRoundedRect(r, 9, 9);
         }
 
         // Draw crisp cross (decreased slightly for perfect proportion)
-        QPen pen(underMouse() ? QColor("#ffffff") : QColor("#a6adc8"));
-        pen.setWidthF(1.8);
+        QPen pen(QColor(underMouse() ? ThemeManager::TEXT_PRIMARY : ThemeManager::TEXT_SECONDARY));
+        pen.setWidthF(1.4);
         pen.setCapStyle(Qt::RoundCap);
         p.setPen(pen);
 
-        int m = 5;
+        int m = 6;
         p.drawLine(m, m, r.width() - m, r.height() - m);
         p.drawLine(r.width() - m, m, m, r.height() - m);
     }
@@ -73,18 +74,18 @@ protected:
         QRect r = rect();
 
         if (isDown()) {
-            p.setBrush(QColor(255, 255, 255, 50));
+            p.setBrush(ThemeManager::toColor(ThemeManager::ACCENT_SOFT_PRESS));
             p.setPen(Qt::NoPen);
             p.drawRoundedRect(r, ThemeManager::radius(), ThemeManager::radius());
         } else if (underMouse()) {
-            p.setBrush(QColor(255, 255, 255, 25));
+            p.setBrush(ThemeManager::toColor(ThemeManager::ACCENT_SOFT));
             p.setPen(Qt::NoPen);
             p.drawRoundedRect(r, ThemeManager::radius(), ThemeManager::radius());
         }
 
         // Draw crisp vector plus icon
-        QPen pen(underMouse() ? QColor("#ffffff") : QColor("#a6adc8"));
-        pen.setWidthF(1.9);
+        QPen pen(QColor(underMouse() ? ThemeManager::TEXT_PRIMARY : ThemeManager::TEXT_SECONDARY));
+        pen.setWidthF(1.5);
         pen.setCapStyle(Qt::RoundCap);
         p.setPen(pen);
 
@@ -122,6 +123,7 @@ void PaneWidget::setupUi() {
         if (!t) return;
         if (QFileInfo(p).isFile()) t->navigateToAndSelect(p);
         else t->navigateTo(p);
+        t->fileView()->focusView();     // Enter and the arrow keys now belong to the files
     });
     connect(m_header->breadcrumb(), &BreadcrumbBar::filesDropped, this, [this](const QStringList &src, const QString &dest, Qt::DropAction act) {
         if (auto *t = currentTab()) t->fileView()->handleDroppedFiles(src, dest, act);
@@ -132,7 +134,7 @@ void PaneWidget::setupUi() {
         emit statusMessageRequested(msg);
     });
     connect(m_header->searchBar(), &SearchBarWidget::searchChanged, this, [this](const QString &q, bool rx) {
-        if (auto *t = currentTab()) t->applySearch(q, rx);
+        if (auto *t = currentTab()) t->applySearch(q, rx, m_header->searchBar()->filter());
     });
     connect(m_header->searchBar(), &SearchBarWidget::searchSubmitted, this, [this](const QString &text) {
         DirectoryViewTab *t = currentTab();
@@ -167,7 +169,7 @@ void PaneWidget::setupUi() {
             "QTabBar::tab {"
             "  background: transparent;"
             "  color: %4;"
-            "  padding: 0 14px;"
+            "  padding: 0 10px;"
             "  height: %8px;"
             "  min-width: 90px;"
             "  max-width: 220px;"
@@ -195,7 +197,7 @@ void PaneWidget::setupUi() {
         .arg("transparent")                 // %2 tab bar bg
         .arg(ThemeManager::BORDER)          // %3 bottom border
         .arg(ThemeManager::TEXT_SECONDARY)  // %4 unselected tab text
-        .arg(ThemeManager::ACCENT)          // %5 selected tab text / accent
+        .arg(ThemeManager::TEXT_PRIMARY)    // %5 selected tab text
         .arg(ThemeManager::TEXT_PRIMARY)    // %6 hover text
         .arg(ThemeManager::ACCENT_SOFT)     // %7 hover bg
         .arg(ThemeManager::px(28))          // %8 tab height
@@ -208,7 +210,7 @@ void PaneWidget::setupUi() {
     // Modern custom vector New Tab (+) button
     QWidget *cornerContainer = new QWidget(m_tabWidget);
     QHBoxLayout *cornerLayout = new QHBoxLayout(cornerContainer);
-    cornerLayout->setContentsMargins(4, 2, 8, 2);
+    cornerLayout->setContentsMargins(4, 0, 8, 8);
     cornerLayout->setSpacing(0);
 
     TabNewButton *newTabBtn = new TabNewButton(cornerContainer);
@@ -296,7 +298,7 @@ DirectoryViewTab* PaneWidget::addNewTab(const QString &path) {
 
     DirectoryViewTab *tab = new DirectoryViewTab(target, m_tabWidget);
     int index = m_tabWidget->addTab(tab,
-        QIcon::fromTheme("folder"), tab->currentFolderName());
+        ThemeManager::glyph("folder"), tab->currentFolderName());
     connectTabSignals(tab);
     m_tabWidget->setCurrentIndex(index);
     syncHeaderToTab(tab);
@@ -326,6 +328,9 @@ void PaneWidget::connectTabSignals(DirectoryViewTab *tab) {
     connect(tab, &DirectoryViewTab::searchOpenRequested, this, [this, tab]() {
         if (tab == currentTab()) setSearchVisible(true);
     });
+    connect(tab, &DirectoryViewTab::searchRunningChanged, this, [this, tab](bool running) {
+        if (tab == currentTab() && m_header->isSearchShown()) m_header->searchBar()->setBusy(running);
+    });
     connect(tab, &DirectoryViewTab::searchMatchCount, this, [this, tab](int m, int t) {
         if (tab == currentTab() && m_header->isSearchShown()) m_header->searchBar()->updateMatchCount(m, t);
     });
@@ -339,6 +344,9 @@ void PaneWidget::connectTabSignals(DirectoryViewTab *tab) {
 
     connect(tab, &DirectoryViewTab::statusMessageRequested, this, &PaneWidget::statusMessageRequested);
 
+    connect(tab->fileModel(), &FileSystemModel::directoryLoaded, this, [this, tab]() {
+        if (tab == currentTab()) emit contentsLoaded();
+    });
     connect(tab, &DirectoryViewTab::fileSelectionChanged, this, [this, tab](const QStringList &selectedPaths) {
         if (tab == currentTab()) emit fileSelectionChanged(selectedPaths);
     });
@@ -355,12 +363,41 @@ void PaneWidget::closeCurrentTab() {
 bool PaneWidget::reopenClosedTab() {
     while (!m_closedTabs.isEmpty()) {
         const QString path = m_closedTabs.takeLast();
-        if (QDir(path).exists()) {           // skip folders that went away in the meantime
+        if (QDir(path).exists() || FileSystemModel::isVirtualPath(path)) {           // skip folders that went away in the meantime
             addNewTab(path);
             return true;
         }
     }
     return false;
+}
+
+QStringList PaneWidget::tabPaths() const {
+    QStringList out;
+    for (int i = 0; i < m_tabWidget->count(); ++i) {
+        QString path = static_cast<DirectoryViewTab*>(m_tabWidget->widget(i))->currentPath(), archive;
+        if (Archive::splitPath(path, &archive)) path = QFileInfo(archive).absolutePath();
+        out << path;
+    }
+    return out;
+}
+
+void PaneWidget::restoreTabs(const QStringList &paths, int current) {
+    const int before = m_tabWidget->count();
+    QWidget *wanted = nullptr;
+    for (int i = 0; i < paths.size() && i < 30; ++i) {
+        if (!QFileInfo(paths[i]).isDir() && !FileSystemModel::isVirtualPath(paths[i])) continue;    // unplugged or deleted meanwhile
+        DirectoryViewTab *tab = addNewTab(paths[i]);
+        if (i == current) wanted = tab;
+    }
+    if (m_tabWidget->count() == before) return;
+    for (int i = 0; i < before; ++i) {
+        QWidget *old = m_tabWidget->widget(0);
+        m_tabWidget->removeTab(0);
+        old->deleteLater();
+    }
+    if (wanted) m_tabWidget->setCurrentWidget(wanted);
+    updateTabButtons();
+    emit tabCountChanged(m_tabWidget->count());
 }
 
 void PaneWidget::navigateTo(const QString &path) {

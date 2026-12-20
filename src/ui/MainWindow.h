@@ -55,11 +55,15 @@ private slots:
 
 protected:
     void closeEvent(QCloseEvent *event) override;
+    void showEvent(QShowEvent *event) override;
 
 private:
     void setupUi();
     void setupActions();
     void buildMenus();
+    void restoreSession();
+    bool m_keepsSession = false;      // started without a path, so its tabs are the ones to bring back
+    bool m_finishing = false;         // closed, but file operations are still running
 
     QSplitter *m_mainSplitter;
     QSplitter *m_panesSplitter;

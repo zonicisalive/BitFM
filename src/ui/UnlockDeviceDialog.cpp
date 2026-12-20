@@ -36,8 +36,8 @@ void UnlockDeviceDialog::setupUi() {
 
     // Header
     QHBoxLayout *header = new QHBoxLayout();
-    QLabel *icon = new QLabel("🔒", card);
-    icon->setStyleSheet(ThemeManager::css("font-size: 20px; background: transparent;"));
+    QLabel *icon = new QLabel(card);
+    icon->setPixmap(ThemeManager::tintedIcon("system-lock-screen-symbolic", "dialog-password-symbolic", QColor(ThemeManager::ACCENT), 18));
     header->addWidget(icon);
 
     QString titleText = m_isEncrypted ? tr("Unlock Encrypted Drive") : tr("Authentication Required");
@@ -90,9 +90,10 @@ void UnlockDeviceDialog::setupUi() {
         "QLineEdit:focus {"
         "  border: 1px solid %4;"
         "}"
-    ).arg(ThemeManager::BG_HOVER).arg(ThemeManager::BORDER).arg(ThemeManager::TEXT_PRIMARY).arg(ThemeManager::ACCENT)));
+    ).arg(ThemeManager::fieldColor()).arg(ThemeManager::BORDER).arg(ThemeManager::TEXT_PRIMARY).arg(ThemeManager::ACCENT)));
 
-    m_showPassBtn = new QPushButton("👁️", card);
+    m_showPassBtn = new QPushButton(card);
+    m_showPassBtn->setIcon(ThemeManager::glyph("view-visible", "view-reveal"));
     m_showPassBtn->setFixedSize(36, 36);
     m_showPassBtn->setCursor(Qt::PointingHandCursor);
     m_showPassBtn->setToolTip(tr("Show / Hide password"));
@@ -106,7 +107,7 @@ void UnlockDeviceDialog::setupUi() {
         "QPushButton:hover {"
         "  background-color: %3;"
         "}"
-    ).arg(ThemeManager::BG_HOVER).arg(ThemeManager::BORDER).arg(ThemeManager::BG_SELECTION)));
+    ).arg(ThemeManager::fieldColor()).arg(ThemeManager::BORDER).arg(ThemeManager::ACCENT_SOFT)));
     connect(m_showPassBtn, &QPushButton::clicked, this, &UnlockDeviceDialog::togglePasswordVisibility);
 
     passLayout->addWidget(m_passwordEdit, 1);
@@ -117,7 +118,7 @@ void UnlockDeviceDialog::setupUi() {
     m_statusLabel = new QLabel(card);
     m_statusLabel->setVisible(false);
     m_statusLabel->setWordWrap(true);
-    m_statusLabel->setStyleSheet(ThemeManager::css("color: #f38ba8; font-size: 12px; font-weight: 500; background: transparent;"));
+    m_statusLabel->setStyleSheet(ThemeManager::css(QString("color: %1; font-size: 12px; font-weight: 500; background: transparent;").arg(ThemeManager::DANGER)));
     cardLayout->addWidget(m_statusLabel);
 
     // Buttons
@@ -155,7 +156,7 @@ void UnlockDeviceDialog::setupUi() {
         "  border: none;"
         "  border-radius: 6px;"
         "  padding: 0 18px;"
-        "  color: #11111b;"
+        "  color: " + QString(ThemeManager::ON_ACCENT) + ";"
         "  font-size: 12px;"
         "  font-weight: 700;"
         "}"
@@ -210,5 +211,5 @@ void UnlockDeviceDialog::setBusy(bool busy) {
 void UnlockDeviceDialog::togglePasswordVisibility() {
     m_isPasswordShown = !m_isPasswordShown;
     m_passwordEdit->setEchoMode(m_isPasswordShown ? QLineEdit::Normal : QLineEdit::Password);
-    m_showPassBtn->setText(m_isPasswordShown ? "🙈" : "👁️");
+    m_showPassBtn->setIcon(m_isPasswordShown ? ThemeManager::glyph("view-hidden", "view-conceal") : ThemeManager::glyph("view-visible", "view-reveal"));
 }

@@ -34,8 +34,8 @@ void ConnectServerDialog::setupUi() {
 
     // Header
     QHBoxLayout *header = new QHBoxLayout();
-    QLabel *icon = new QLabel("🌐", card);
-    icon->setStyleSheet(ThemeManager::css("font-size: 18px; background: transparent;"));
+    QLabel *icon = new QLabel(card);
+    icon->setPixmap(ThemeManager::tintedIcon("network-server-symbolic", "network-server", QColor(ThemeManager::ACCENT), 18));
     header->addWidget(icon);
 
     QLabel *title = new QLabel(tr("Connect to Remote Server / SFTP"), card);
@@ -125,9 +125,9 @@ void ConnectServerDialog::setupUi() {
 
     m_connectBtn = new QPushButton(tr("Connect"), card);
     m_connectBtn->setStyleSheet(ThemeManager::css(QString(
-        "QPushButton { background: %1; color: #1e1e2e; font-weight: 600; border-radius: 6px; padding: 6px 18px; }"
+        "QPushButton { background: %1; color: %3; font-weight: 600; border-radius: 6px; padding: 6px 18px; }"
         "QPushButton:hover { background: %2; }"
-    ).arg(ThemeManager::ACCENT).arg(ThemeManager::ACCENT_PRESS)));
+    ).arg(ThemeManager::ACCENT, ThemeManager::ACCENT_PRESS, ThemeManager::ON_ACCENT)));
     connect(m_connectBtn, &QPushButton::clicked, this, &ConnectServerDialog::onConnectClicked);
     footer->addWidget(m_connectBtn);
 
@@ -145,7 +145,7 @@ void ConnectServerDialog::onProtocolChanged(int index) {
 void ConnectServerDialog::onConnectClicked() {
     QString host = m_hostEdit->text().trimmed();
     if (host.isEmpty()) {
-        m_statusLabel->setText(tr("<font color='#f38ba8'>Please enter a server host address.</font>"));
+        m_statusLabel->setText(QString("<font color='%1'>%2</font>").arg(ThemeManager::DANGER, tr("Please enter a server host address.")));
         return;
     }
 
@@ -164,7 +164,7 @@ void ConnectServerDialog::onConnectClicked() {
         emit serverConnected(outMountPath);
         accept();
     } else {
-        m_statusLabel->setText(QString("<font color='#f38ba8'>%1</font>").arg(err));
+        m_statusLabel->setText(QString("<font color='%1'>%2</font>").arg(ThemeManager::DANGER, err));
         m_connectBtn->setEnabled(true);
     }
 }

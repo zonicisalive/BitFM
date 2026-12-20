@@ -73,34 +73,35 @@ void SidebarWidget::setupUi() {
     headerLayout->addWidget(appName, 1);
 
     QToolButton *sidebarMenuBtn = new QToolButton(header);
-    sidebarMenuBtn->setText("⋮");
+    sidebarMenuBtn->setIcon(ThemeManager::glyph("view-more", "open-menu"));
+    sidebarMenuBtn->setIconSize(QSize(16, 16));
     sidebarMenuBtn->setToolTip(tr("Options"));
     sidebarMenuBtn->setFixedSize(26, 26);
     sidebarMenuBtn->setCursor(Qt::PointingHandCursor);
     sidebarMenuBtn->setPopupMode(QToolButton::InstantPopup);
-    sidebarMenuBtn->setStyleSheet(ThemeManager::css(
-        "QToolButton { border: none; font-size: 15px; font-weight: bold; border-radius: 6px; color: " + QString(ThemeManager::TEXT_SECONDARY) + "; background: transparent; }"
-        "QToolButton:hover { background: " + QString(ThemeManager::ACCENT_SOFT) + "; color: " + QString(ThemeManager::TEXT_PRIMARY) + "; }"
+    ThemeManager::styled(sidebarMenuBtn, []() { return QString(
+        "QToolButton { border: none; border-radius: 6px; padding: 0; background: transparent; }"
+        "QToolButton:hover { background: " + QString(ThemeManager::ACCENT_SOFT) + "; }"
         "QToolButton::menu-indicator { image: none; width: 0; }"
-    ));
+    ); });
 
     QMenu *sMenu = new QMenu(sidebarMenuBtn);
-    auto *newWinAct = sMenu->addAction(QIcon::fromTheme("window-new"), tr("New Window (Ctrl+N)"));
+    auto *newWinAct = sMenu->addAction(ThemeManager::glyph("window-new"), tr("New Window (Ctrl+N)"));
     connect(newWinAct, &QAction::triggered, this, [this]() {
         QProcess::startDetached(QCoreApplication::applicationFilePath(), {});
     });
-    auto *termAct = sMenu->addAction(QIcon::fromTheme("utilities-terminal"), tr("Open Terminal Drawer (F12)"));
+    auto *termAct = sMenu->addAction(ThemeManager::glyph("utilities-terminal"), tr("Open Terminal Drawer (F12)"));
     connect(termAct, &QAction::triggered, this, []() {
         if (QAction *a = ActionRegistry::instance().action("view.terminal")) a->trigger();
     });
-    auto *srvAct = sMenu->addAction(QIcon::fromTheme("network-server"), tr("Connect to Server…"));
+    auto *srvAct = sMenu->addAction(ThemeManager::glyph("network-server"), tr("Connect to Server…"));
     connect(srvAct, &QAction::triggered, this, [this]() {
         ConnectServerDialog dlg(this);
         dlg.exec();
     });
     sMenu->addSeparator();
 
-    QMenu *themeMenu = sMenu->addMenu(QIcon::fromTheme("preferences-desktop-theme", QIcon::fromTheme("applications-graphics")), tr("Theme 🎨"));
+    QMenu *themeMenu = sMenu->addMenu(ThemeManager::glyph("preferences-desktop-theme", "applications-graphics"), tr("Theme"));
     QActionGroup *themeGroup = new QActionGroup(themeMenu);
     for (const QString &tName : ThemeManager::availableThemes()) {
         auto *act = themeMenu->addAction(tName);
@@ -117,7 +118,7 @@ void SidebarWidget::setupUi() {
     });
 
     sMenu->addSeparator();
-    auto *aboutAct = sMenu->addAction(QIcon::fromTheme("help-about"), tr("About BitFM (F1)"));
+    auto *aboutAct = sMenu->addAction(ThemeManager::glyph("help-about"), tr("About BitFM (F1)"));
     connect(aboutAct, &QAction::triggered, this, [this]() {
         AboutDialog dlg(this);
         dlg.exec();
@@ -145,8 +146,7 @@ void SidebarWidget::setupUi() {
         header->setFixedHeight(ThemeManager::px(44));
         m_treeWidget->setIconSize(QSize(ThemeManager::px(18), ThemeManager::px(18)));
         header->setStyleSheet(ThemeManager::css(QString(
-            "#SidebarHeader { background-color: transparent; border-bottom: 1px solid %1; }"
-        ).arg(ThemeManager::BORDER)));
+            "#SidebarHeader { background-color: transparent; }")));
 
         appName->setStyleSheet(ThemeManager::css(QString(
             "font-size: 13px; font-weight: 700; color: %1; background: transparent; border: none; padding-left: 2px;"
@@ -186,9 +186,9 @@ void SidebarWidget::setupUi() {
         )
         .arg("transparent")
         .arg(ThemeManager::TEXT_SECONDARY)
-        .arg(ThemeManager::ACCENT_SOFT)
+        .arg(ThemeManager::mix(ThemeManager::ACCENT, ThemeManager::BG_SURFACE, 0.10))
         .arg(ThemeManager::TEXT_PRIMARY)
-        .arg(ThemeManager::BG_SELECTION)
+        .arg(ThemeManager::mix(ThemeManager::ACCENT, ThemeManager::BG_SURFACE, 0.22))
         .arg(ThemeManager::TEXT_MUTED)
         .arg(ThemeManager::px(36))
         .arg(ThemeManager::px(26))));
@@ -239,8 +239,7 @@ static QTreeWidgetItem* makeSectionHeader(const QString &title) {
     f.setPointSizeF(8.5);
     f.setLetterSpacing(QFont::AbsoluteSpacing, 0.6);
     item->setFont(0, f);
-    item->setForeground(0, QColor(ThemeManager::TEXT_MUTED));
-    return item;
+        return item;
 }
 
 void SidebarWidget::populateAll() {
@@ -303,7 +302,7 @@ void SidebarWidget::populateNetwork() {
     // "Connect to Server..." action
     QTreeWidgetItem *connectItem = new QTreeWidgetItem(m_networkHeader);
     connectItem->setText(0, "  " + tr("Connect to Server…"));
-    connectItem->setIcon(0, QIcon::fromTheme("network-connect", QIcon::fromTheme("network-server")));
+    connectItem->setIcon(0, ThemeManager::glyph("network-server", "network-connect", false));
     connectItem->setData(0, Qt::UserRole, "action:connect_server");
 
     // Active Remote Mounts
@@ -359,13 +358,15 @@ void SidebarWidget::addDeviceItem(QTreeWidgetItem *parent, const QString &title,
 void SidebarWidget::addTagItem(QTreeWidgetItem *parent, const QString &tagName, const QString &displayName, const QColor &color) {
     QTreeWidgetItem *item = new QTreeWidgetItem(parent);
 
-    QPixmap pix(14, 14);
+    const qreal dpr = devicePixelRatioF();
+    QPixmap pix(QSize(18, 18) * dpr);    // as wide as the icons above, so the names line up
+    pix.setDevicePixelRatio(dpr);
     pix.fill(Qt::transparent);
     QPainter p(&pix);
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setBrush(color);
     p.setPen(Qt::NoPen);
-    p.drawEllipse(2, 2, 10, 10);
+    p.drawEllipse(4, 4, 10, 10);
 
     QStringList files = TagManager::instance().getFilesForTag(tagName);
     QString countStr = files.isEmpty() ? "" : QString(" (%1)").arg(files.size());
@@ -468,14 +469,14 @@ void SidebarWidget::onCustomContextMenuRequested(const QPoint &pos) {
     bool isRemovable = item->data(0, Qt::UserRole + 2).toBool();
 
     if (isBookmark) {
-        QAction *removeAct = menu.addAction(QIcon::fromTheme("list-remove"), tr("Remove from Favorites"));
+        QAction *removeAct = menu.addAction(ThemeManager::glyph("list-remove"), tr("Remove from Favorites"));
         connect(removeAct, &QAction::triggered, this, [this, path]() {
             m_savedBookmarks.removeAll(path);
             saveBookmarksToSettings();
             QTimer::singleShot(0, this, &SidebarWidget::populateAll);
         });
     } else if ((isRemovable || path.contains("/gvfs/")) && !path.startsWith("device:")) {
-        QAction *ejectAct = menu.addAction(QIcon::fromTheme("media-eject"), tr("⏏ Unmount / Eject"));
+        QAction *ejectAct = menu.addAction(ThemeManager::glyph("media-eject"), tr("Unmount / Eject"));
         connect(ejectAct, &QAction::triggered, this, [this, path]() {
             QString err;
             if (!DeviceManager::instance().unmountDevice(path, &err)) {

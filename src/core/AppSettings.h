@@ -104,6 +104,14 @@ public:
     int drawerHeight() const;
     void setDrawerHeight(int px);
 
+    // Plain on/off and text preferences that need no code of their own.
+    bool option(const QString &key, bool fallback) const;
+    void setOption(const QString &key, bool on);
+    QString language() const;            // empty = the system's
+    void setLanguage(const QString &code);
+    int groupBy() const;                 // 0 none, 1 type, 2 date
+    void setGroupBy(int mode);
+
     // Header bar toolbar composition (ordered action ids, "-" = separator)
     QStringList toolbarItems() const;
     void setToolbarItems(const QStringList &ids);
@@ -113,6 +121,8 @@ signals:
     void appearanceTokensChanged();
     void layoutChanged();
     void toolbarItemsChanged();
+    void optionChanged(const QString &key, bool on);
+    void groupByChanged(int mode);
     void viewModeChanged(int mode);
     void showHiddenFilesChanged(bool show);
     void zoomLevelChanged(int level);

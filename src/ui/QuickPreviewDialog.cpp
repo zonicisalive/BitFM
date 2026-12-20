@@ -32,16 +32,27 @@ static QString highlightCodeSyntax(const QString &sourceCode) {
     static const QRegularExpression keywordRegex("\\b(fn|def|func|function|class|struct|enum|interface|type|impl|trait|pub|private|public|protected|let|const|var|mut|val|auto|if|else|elif|for|while|loop|match|switch|case|break|continue|return|yield|import|from|export|use|include|package|namespace|typedef|using|template|typename|static|inline|virtual|override|final|async|await|try|catch|throw|finally|raise|except|with|as|in|is|not|and|or|nullptr|null|nil|None|true|false|True|False|self|this|super)\\b");
     static const QRegularExpression typeRegex("\\b(int|float|double|bool|char|void|size_t|uint|uint8_t|uint16_t|uint32_t|uint64_t|int8_t|int16_t|int32_t|int64_t|QString|QVector|QList|QMap|QSet|QByteArray|QObject|QWidget|String|str|list|dict|set|tuple|Option|Result|Vec|usize|isize|u8|u16|u32|u64|i8|i16|i32|i64|f32|f64)\\b");
 
+    static const QRegularExpression token("(?<str>" + stringRegex.pattern() + ")|(?<key>" + keywordRegex.pattern() + ")|(?<type>" + typeRegex.pattern()
+                                          + ")|(?<num>" + numberRegex.pattern() + ")");
+
     int lineNum = 1;
     for (QString line : lines) {
         QString trimmed = line.trimmed();
         if (trimmed.startsWith("//") || trimmed.startsWith("#") || trimmed.startsWith("--") || trimmed.startsWith(";")) {
             line = QString("<span style='color: #6c7086; font-style: italic;'>%1</span>").arg(line);
         } else {
-            line.replace(stringRegex, "<span style='color: #a6e3a1;'>\\1</span>");
-            line.replace(keywordRegex, "<span style='color: #cba6f7; font-weight: 600;'>\\1</span>");
-            line.replace(typeRegex, "<span style='color: #f9e2af;'>\\1</span>");
-            line.replace(numberRegex, "<span style='color: #fab387;'>\\1</span>");
+            // One pass, so the numbers in a tag just inserted are not coloured in turn.
+            QString out;
+            qsizetype last = 0;
+            for (auto it = token.globalMatch(line); it.hasNext();) {
+                const auto m = it.next();
+                const char *style = m.hasCaptured("str") ? "color: #a6e3a1;" : m.hasCaptured("key") ? "color: #cba6f7; font-weight: 600;"
+                                  : m.hasCaptured("type") ? "color: #f9e2af;" : "color: #fab387;";
+                out += QStringView(line).mid(last, m.capturedStart() - last);
+                out += QString("<span style='%1'>%2</span>").arg(style, m.captured());
+                last = m.capturedEnd();
+            }
+            line = out + line.mid(last);
         }
         result.append(QString("<span style='color: #585b70;'>%1</span>&nbsp;&nbsp;%2\n")
             .arg(lineNum, 4, 10, QChar(' '))
@@ -49,7 +60,7 @@ static QString highlightCodeSyntax(const QString &sourceCode) {
         lineNum++;
     }
     result.append("</pre>");
-    return result;
+    return ThemeManager::inkHtml(result);
 }
 
 static QPixmap drawPlayBadge(const QPixmap &src);
@@ -139,7 +150,7 @@ void QuickPreviewDialog::setupUi() {
 
     headerLayout->addLayout(titleLayout, 1);
 
-    m_openBtn = new QPushButton(QIcon::fromTheme("document-open"), tr("Open"), card);
+    m_openBtn = new QPushButton(ThemeManager::glyph("document-open"), tr("Open"), card);
     m_openBtn->setStyleSheet(ThemeManager::css(QString(
         "QPushButton {"
         "  background: %1;"
@@ -176,10 +187,10 @@ void QuickPreviewDialog::setupUi() {
         "  font-size: 13px;"
         "}"
         "QPushButton:hover {"
-        "  background: rgba(255, 255, 255, 0.15);"
-        "  color: #ffffff;"
+        "  background: %2;"
+        "  color: %3;"
         "}"
-    ).arg(ThemeManager::TEXT_SECONDARY)));
+    ).arg(ThemeManager::TEXT_SECONDARY, ThemeManager::ACCENT_SOFT, ThemeManager::TEXT_PRIMARY)));
     connect(m_closeBtn, &QPushButton::clicked, this, &QuickPreviewDialog::reject);
     headerLayout->addWidget(m_closeBtn);
 

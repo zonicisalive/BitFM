@@ -158,7 +158,13 @@ Copy selected items to clipboard.
 Paste files or move cut items to current directory.
 .TP
 \fBF2\fR
-Rename selected file or folder (opens Batch Rename if multiple items selected).
+Rename the selected file or folder in place (opens Batch Rename if multiple items selected).
+.TP
+\fBCtrl+Z\fR, \fBCtrl+Shift+Z\fR
+Undo and redo moves, renames and trashing.
+.TP
+\fBRight\fR, \fBLeft\fR
+Unfold and fold a folder in the list view.
 .TP
 \fBCtrl+Shift+N\fR
 Create a new folder.
@@ -181,6 +187,10 @@ When browsing the Trash directory (\fI~/.local/share/Trash/files\fR), BitFM prov
 \fBEmpty Trash\fR: Wipes all deleted files and metadata from the Trash.
 .PP
 Context menus inside Trash automatically hide standard actions (\fIOpen With\fR, \fICut\fR, \fICopy\fR, etc.) to prevent accidental execution of discarded files.
+.SH ARCHIVES
+Opening an archive browses it like a folder. Files in it can be opened, previewed, copied and extracted; the archive itself is not changed. BitFM asks for the password of protected archives. Setting one on a new \fI.zip\fR or \fI.7z\fR needs the \fB7z\fR command.
+.SH CUSTOM ACTIONS
+Commands from Preferences, Actions appear in the context menu. \fB%f\fR is the first selected item, \fB%F\fR all items, \fB%n\fR its name, \fB%d\fR the folder and \fB%%\fR a percent sign. Commands run without a shell.
 .SH THEMES & STYLING
 BitFM includes 10 built-in themes (Modern GNOME Adwaita Dark, OLED Pitch Black, Midnight Cyberpunk, Nord Frost, Gruvbox Warm Dark, Dracula Gothic, Rosé Pine, GitHub Dark, Catppuccin Mocha, Pure Light) and supports live acrylic translucency with hardware blur under Wayland.
 .PP
@@ -192,6 +202,12 @@ Application configuration file storing user preferences, window geometry, splitt
 .TP
 \fB~/.config/BitFM/theme.conf\fR
 Custom dynamic theme configuration file.
+.TP
+\fB~/.local/share/bitfm/scripts\fR
+Executable files here appear in the Scripts submenu. They get the selected items as arguments and in \fBBITFM_SELECTED_FILE_PATHS\fR, and the folder in \fBBITFM_CURRENT_DIR\fR.
+.TP
+\fB~/.local/share/bitfm/translations\fR
+Additional translations, named \fIbitfm_<language>.ts\fR.
 .TP
 \fB~/.local/share/Trash\fR
 FreeDesktop compliant trash storage directory containing \fIfiles/\fR and \fIinfo/\fR.

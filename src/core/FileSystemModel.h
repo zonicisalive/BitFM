@@ -10,6 +10,7 @@
 #include <memory>
 #include <atomic>
 #include <QMutex>
+#include <QSet>
 #include "VfsTypes.h"
 #include "ThumbnailProvider.h"
 #include "RecentFilesProvider.h"
@@ -36,7 +37,12 @@ public:
         MimeTypeRole,
         FileItemRole,
         MimeCommentRole,
-        FormattedSizeRole
+        FormattedSizeRole,
+        GroupRole,           // rank of the item's group; unset without grouping and inside folders
+        GroupTitleRole,      // from the proxy: set on the first visible item of each group
+        DepthRole,
+        ExpandableRole,
+        ExpandedRole
     };
 
     explicit FileSystemModel(QObject *parent = nullptr);
@@ -64,13 +70,23 @@ public:
     void setShowHidden(bool show);
     bool showHidden() const;
 
-    void setFoldersFirst(bool foldersFirst);
     static const QCollator& naturalOrder();   // case-insensitive, number-aware name ordering
-    bool foldersFirst() const;
+    void setGroupBy(GroupBy mode);
+    static QString groupTitle(GroupBy mode, int group);
+    GroupBy groupBy() const { return m_groupBy; }
+
+    // List view unfolds folders in place. Their contents become further rows, so the model stays flat.
+    void setTreeEnabled(bool on);
+    void setExpanded(const QString &folder, bool on);
+    void setFolderSizesEnabled(bool on);
+
+    // Hold reloads back while a name is being edited, or the editor would vanish mid-word.
+    void setReloadsPaused(bool paused);
 
     const FileItem* itemAt(int row) const;
     const FileItem* itemForIndex(const QModelIndex &index) const;
-    static bool isVirtualPath(const QString &path) { return path.startsWith("recent:") || path.startsWith("tag:") || path.startsWith("tags:"); }
+    static bool isVirtualPath(const QString &path) { return path.startsWith("recent:") || path.startsWith("tag:") || path.startsWith("tags:") || path.startsWith("archive:"); }
+    static QString parentOf(const QString &path);   // empty when there is nothing above
     int findRowByPath(const QString &filePath) const;
 
     int totalItemCount() const;
@@ -81,9 +97,9 @@ public:
     static QIcon getFolderIcon(const QString &folderPath, const QString &folderName = QString());
     static QString getFolderIconName(const QString &folderPath, const QString &folderName = QString());
 
-    void searchRecursive(const QString &pattern, bool isRegex = false);
+    void searchRecursive(const QString &pattern, bool isRegex = false, const SearchFilter &filter = {});
     void cancelSearch();
-    bool isSearching() const;
+    bool isSearching() const;                  // showing search results, finished or not
 
 public slots:
     void refresh();
@@ -92,6 +108,8 @@ signals:
     void filesDropped(const QStringList &sourcePaths, const QString &targetDir, Qt::DropAction action);
     void directoryLoaded(const QString &path, int itemCount);
     void directoryChanged(const QString &path);
+    void searchRunningChanged(bool running);
+    void archivePasswordNeeded(const QString &archive);
     void directoryLoadError(const QString &path, const QString &errorMessage);
 
 private slots:
@@ -101,6 +119,18 @@ private slots:
 
 private:
     void loadDirectoryInternal();
+    bool loadArchive();
+    bool canUnfold(const FileItem &item) const { return m_treeEnabled && !m_isSearching && item.isDirectory && item.absolutePath.startsWith('/'); }
+    void adopt(QVector<FileItem> items);       // replaces the rows
+    static FileItem makeItem(const QFileInfo &info, const QMimeDatabase &db, bool countHidden);   // no icon: any thread
+    static void setIcon(FileItem &item, const QMimeDatabase &db);
+    QVector<FileItem> readFolder(const QString &folder) const;
+    void appendUnfolded(QVector<FileItem> &items) const;
+    bool isBefore(const FileItem &x, const FileItem &y) const;
+    void rebuildRowLookup();
+    void updateWatches();
+    void measureFolders();
+    void setSearchRunning(bool on);
     void sortInternal();
     void resortKeepingIndexes();
     static QString permissionString(const QFile::Permissions &p);
@@ -108,14 +138,22 @@ private:
     QString m_currentPath;
     bool m_showHidden = false;
     bool m_foldersFirst = true;
+    GroupBy m_groupBy = GroupBy::None;
+    bool m_treeEnabled = false;
+    QSet<QString> m_expanded;
+    bool m_folderSizes = false;
+    std::atomic<uint> m_measureId { 0 };
+    bool m_reloadsPaused = false, m_reloadPending = false;
     int m_sortColumn = ColName;
     Qt::SortOrder m_sortOrder = Qt::AscendingOrder;
 
     std::atomic<bool> m_isSearching { false };
     QString m_searchPattern;
     bool m_searchRegex = false;
-    std::atomic<uint> m_currentSearchId { 0 };
-    struct AliveGuard { QMutex mutex; std::atomic<bool> alive { true }; };
+    SearchFilter m_searchFilter;
+    bool m_searchRunning = false;
+    bool m_searchComplete = false;             // the rows are every match for m_searchPattern
+    struct AliveGuard { QMutex mutex; std::atomic<bool> alive { true }; std::atomic<uint> searchId { 0 }; };
     std::shared_ptr<AliveGuard> m_alive = std::make_shared<AliveGuard>();
 
     QVector<FileItem> m_items;

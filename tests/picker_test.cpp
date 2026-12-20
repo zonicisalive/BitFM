@@ -126,6 +126,50 @@ int main(int argc, char **argv) {
         p.accept();
         CHECK(p.dlg.selectedPath() == docs + "/sub/deep.txt");
     }
+    {   // a pasted location opens by itself, whichever field has the focus and however it was copied
+        Picker p(PickerMode::OpenFile, home);
+        auto paste = [&](const QString &text) {
+            QApplication::clipboard()->setText(text);
+            QTest::keyClick(focused(), Qt::Key_V, Qt::ControlModifier);
+            QTest::qWait(60);
+        };
+        auto escaped = QString(docs + "/my file.txt").replace(' ', "\\ ");
+        for (int field = 0; field < 4; ++field) {
+            auto go = [&](const QString &text) {
+                p.dlg.navigateTo(home);
+                if (field == 0) p.ctrl(Qt::Key_F);
+                else if (field == 1) p.ctrl(Qt::Key_L);
+                else if (field == 2) p.name()->setFocus();
+                else p.view()->focusView();
+                paste(text);
+            };
+            go(docs);
+            CHECK(p.dir() == docs && !p.edit("PathEdit")->isVisible() && !p.edit("SearchEdit")->isVisible());
+            enter();                                  // pressed out of habit: no warning, nothing opened
+            CHECK(p.dlg.isVisible() && p.dir() == docs && dismissed.isEmpty());
+            go("'" + docs + "/sub'\n");
+            CHECK(p.dir() == docs + "/sub");
+            go("file://" + docs + "/sub");
+            CHECK(p.dir() == docs + "/sub");
+            go("\"" + docs + "/a.txt\"");
+            CHECK(p.dir() == docs && p.name()->text() == "a.txt");
+            go(escaped);
+            CHECK(p.dir() == docs && p.name()->text() == "my file.txt");
+        }
+        CHECK(!QFileInfo::exists(home + "/sub") && !QFileInfo::exists(home + "/a.txt"));   // nothing was copied
+        // The compositor takes the focus away for the completion popup: the editor has to stay.
+        p.ctrl(Qt::Key_L);
+        QFocusEvent away(QEvent::FocusOut, Qt::ActiveWindowFocusReason);
+        QApplication::sendEvent(p.edit("PathEdit"), &away);
+        CHECK(p.edit("PathEdit")->isVisible());
+        p.dlg.navigateTo(home);
+        p.setName(docs);                              // typed, then Enter: once
+        enter();
+        CHECK(p.dir() == docs && dismissed.isEmpty() && p.dlg.isVisible());
+        p.setName("a.txt");
+        enter();
+        CHECK(p.dlg.selectedPath() == docs + "/a.txt");
+    }
     {   // a search hit is returned from where it was found
         Picker p(PickerMode::OpenFile, docs);
         p.ctrl(Qt::Key_F);

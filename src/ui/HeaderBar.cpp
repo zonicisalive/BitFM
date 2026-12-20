@@ -28,7 +28,7 @@ HeaderBar::HeaderBar(bool primary, QWidget *parent)
     connect(m_home,    &QToolButton::clicked, this, &HeaderBar::homeRequested);
     for (QToolButton *b : { m_back, m_forward, m_up, m_home }) m_layout->addWidget(b);
 
-    m_layout->addSpacing(6);
+    m_layout->addSpacing(8);
 
     m_locationStack = new QStackedWidget(this);
     m_locationStack->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
@@ -43,7 +43,7 @@ HeaderBar::HeaderBar(bool primary, QWidget *parent)
         m_breadcrumb->editPath(text);
     });
 
-    m_layout->addSpacing(6);
+    m_layout->addSpacing(8);
 
     m_toolCluster = new QWidget(this);
     m_toolCluster->setObjectName("ToolCluster");
@@ -54,7 +54,7 @@ HeaderBar::HeaderBar(bool primary, QWidget *parent)
 
     if (m_primary) {
         m_menuBtn = new QToolButton(this);
-        m_menuBtn->setIcon(QIcon::fromTheme("open-menu", QIcon::fromTheme("application-menu")));
+        m_menuBtn->setIcon(ThemeManager::glyph("open-menu", "application-menu"));
         m_menuBtn->setToolTip(tr("Menu"));
         m_menuBtn->setPopupMode(QToolButton::InstantPopup);
         m_menuBtn->setAutoRaise(true);
@@ -70,7 +70,7 @@ HeaderBar::HeaderBar(bool primary, QWidget *parent)
 
 QToolButton* HeaderBar::makeNavButton(const QString &icon, const QString &tip) {
     auto *b = new QToolButton(this);
-    b->setIcon(QIcon::fromTheme(icon));
+    b->setIcon(ThemeManager::glyph(icon));
     b->setToolTip(tip);
     b->setAutoRaise(true);
     b->installEventFilter(this);
@@ -110,30 +110,39 @@ void HeaderBar::rebuildToolbar() {
         auto *b = new QToolButton(m_toolCluster);
         b->setDefaultAction(a);
         b->setAutoRaise(true);
-        b->setIconSize(QSize(ThemeManager::px(20), ThemeManager::px(20)));
         b->installEventFilter(this);
         b->setToolButtonStyle(Qt::ToolButtonIconOnly);
         if (a->menu()) b->setPopupMode(QToolButton::MenuButtonPopup);
+        sizeButton(b);
         m_toolLayout->addWidget(b);
     }
+}
+
+// Every button is the same square around a 16px glyph, the size these icons are drawn for.
+void HeaderBar::sizeButton(QToolButton *b) {
+    const int icon = ThemeManager::px(16), side = ThemeManager::px(32);
+    b->setIconSize(QSize(icon, icon));
+    b->setFixedSize(b->popupMode() == QToolButton::MenuButtonPopup ? side + 14 : side, side);
 }
 
 void HeaderBar::applyStyle() {
     const int h = qMax(ThemeManager::px(44), fontMetrics().height() + 28);
     setFixedHeight(h);
-    const int iconPx = ThemeManager::px(20);
-    for (QToolButton *b : findChildren<QToolButton*>()) b->setIconSize(QSize(iconPx, iconPx));
+    for (QToolButton *b : findChildren<QToolButton*>(Qt::FindDirectChildrenOnly)) sizeButton(b);
+    for (QToolButton *b : m_toolCluster->findChildren<QToolButton*>()) sizeButton(b);
     setStyleSheet(ThemeManager::css(QString(
-        "#HeaderBar { background: %1; border-bottom: 1px solid %2; }"
+        "#HeaderBar { background: %1; }"
         "#ToolCluster { background: transparent; }"
-        "#HeaderBar QToolButton { background: transparent; color: %3; border: none; border-radius: 7px; padding: 6px 8px; min-width: 26px; }"
-        "#HeaderBar QToolButton:hover { background: %4; color: %5; }"
-        "#HeaderBar QToolButton:pressed, #HeaderBar QToolButton:checked { background: %6; color: %7; }"
+        "#HeaderBar > QToolButton, #ToolCluster QToolButton { background: transparent; color: %3; border: none; border-radius: 7px; padding: 0; }"
+        "#HeaderBar > QToolButton:hover, #ToolCluster QToolButton:hover { background: %4; color: %5; }"
+        "#ToolCluster QToolButton:checked { background: %4; color: %7; }"
+        "#HeaderBar > QToolButton:pressed, #ToolCluster QToolButton:pressed { background: %6; color: %7; }"
+        "#HeaderBar > QToolButton:disabled { background: transparent; }"
         "#HeaderBar QToolButton:disabled { color: %8; }"
         "#HeaderBar QToolButton::menu-indicator { image: none; width: 0; }"
         "#HeaderSep { background: %2; margin: 6px 3px; }"
     ).arg("transparent", ThemeManager::BORDER, ThemeManager::TEXT_SECONDARY, ThemeManager::ACCENT_SOFT,
-          ThemeManager::TEXT_PRIMARY, ThemeManager::BG_SELECTION, ThemeManager::ACCENT, ThemeManager::TEXT_MUTED)));
+          ThemeManager::TEXT_PRIMARY, ThemeManager::ACCENT_SOFT_PRESS, ThemeManager::ACCENT, ThemeManager::TEXT_MUTED)));
 }
 
 void HeaderBar::setPath(const QString &path) { m_breadcrumb->setPath(path); }

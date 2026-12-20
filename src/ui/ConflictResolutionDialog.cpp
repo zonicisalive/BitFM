@@ -15,10 +15,10 @@ ConflictResolutionDialog::ConflictResolutionDialog(const QString &sourcePath, co
 {
     setWindowTitle(tr("File Conflict"));
     setModal(true);
-    resize(540, 340);
-    setContentsMargins(6, 6, 6, 6);
+    setContentsMargins(10, 10, 10, 10);
 
     setupUi(sourcePath, destinationPath);
+    resize(sizeHint().expandedTo(QSize(560, 320)));
 }
 
 void ConflictResolutionDialog::setupUi(const QString &sourcePath, const QString &destinationPath) {
@@ -86,23 +86,21 @@ void ConflictResolutionDialog::setupUi(const QString &sourcePath, const QString 
     // Buttons
     QHBoxLayout *buttonsLayout = new QHBoxLayout();
     buttonsLayout->setSpacing(8);
+    buttonsLayout->addStretch();
 
-    QPushButton *renameBtn = new QPushButton(QIcon::fromTheme("edit-rename"), tr("Keep Both (Auto-Rename)"), this);
+    QPushButton *renameBtn = new QPushButton(tr("Keep Both (Auto-Rename)"), this);
     connect(renameBtn, &QPushButton::clicked, this, &ConflictResolutionDialog::onRenameClicked);
-    buttonsLayout->addWidget(renameBtn);
+    renameBtn->setDefault(true);     // the choice that loses nothing
 
-    QPushButton *skipBtn = new QPushButton(QIcon::fromTheme("go-jump"), tr("Skip"), this);
+    QPushButton *skipBtn = new QPushButton(tr("Skip"), this);
     connect(skipBtn, &QPushButton::clicked, this, &ConflictResolutionDialog::onSkipClicked);
-    buttonsLayout->addWidget(skipBtn);
 
-    QPushButton *overwriteBtn = new QPushButton(QIcon::fromTheme("dialog-warning"), tr("Overwrite"), this);
-    overwriteBtn->setStyleSheet(ThemeManager::css("QPushButton { font-weight: bold; }"));
+    QPushButton *overwriteBtn = new QPushButton(tr("Overwrite"), this);
     connect(overwriteBtn, &QPushButton::clicked, this, &ConflictResolutionDialog::onOverwriteClicked);
-    buttonsLayout->addWidget(overwriteBtn);
 
-    QPushButton *cancelBtn = new QPushButton(QIcon::fromTheme("process-stop"), tr("Cancel"), this);
+    QPushButton *cancelBtn = new QPushButton(tr("Cancel"), this);
     connect(cancelBtn, &QPushButton::clicked, this, &ConflictResolutionDialog::onCancelClicked);
-    buttonsLayout->addWidget(cancelBtn);
+    for (QPushButton *b : { cancelBtn, skipBtn, overwriteBtn, renameBtn }) buttonsLayout->addWidget(b);
 
     mainLayout->addLayout(buttonsLayout);
 }

@@ -1,5 +1,4 @@
 #include "FileFilterProxyModel.h"
-#include "AppSettings.h"
 #include "FileSystemModel.h"
 #include <QFileInfo>
 #include <QDir>
@@ -7,9 +6,6 @@
 FileFilterProxyModel::FileFilterProxyModel(QObject *parent)
     : QSortFilterProxyModel(parent)
 {
-    setDynamicSortFilter(true);
-    setSortCaseSensitivity(Qt::CaseInsensitive);
-    connect(&AppSettings::instance(), &AppSettings::sortingChanged, this, [this]() { invalidate(); });
 }
 
 void FileFilterProxyModel::setSearchPattern(const QString &pattern, bool isRegex) {
@@ -100,7 +96,19 @@ int FileFilterProxyModel::matchCount() const {
 bool FileFilterProxyModel::filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent) const {
     QModelIndex index = sourceModel()->index(sourceRow, FileSystemModel::ColName, sourceParent);
     if (!index.isValid()) return false;
+    if (accepts(index)) return true;
+    if (m_directoriesOnly || m_searchPattern.isEmpty() || !index.data(FileSystemModel::ExpandedRole).toBool()) return false;
+    // An unfolded folder stays while anything under it matches.
+    const int depth = index.data(FileSystemModel::DepthRole).toInt();
+    for (int row = sourceRow + 1; row < sourceModel()->rowCount(); ++row) {
+        const QModelIndex below = sourceModel()->index(row, FileSystemModel::ColName);
+        if (below.data(FileSystemModel::DepthRole).toInt() <= depth) break;
+        if (accepts(below)) return true;
+    }
+    return false;
+}
 
+bool FileFilterProxyModel::accepts(const QModelIndex &index) const {
     bool isDir = index.data(FileSystemModel::IsDirectoryRole).toBool();
     if (m_directoriesOnly && !isDir) {
         return false;
@@ -138,25 +146,19 @@ bool FileFilterProxyModel::filterAcceptsRow(int sourceRow, const QModelIndex &so
     return true;
 }
 
-bool FileFilterProxyModel::lessThan(const QModelIndex &source_left, const QModelIndex &source_right) const {
-    bool leftIsDir = source_left.data(FileSystemModel::IsDirectoryRole).toBool();
-    bool rightIsDir = source_right.data(FileSystemModel::IsDirectoryRole).toBool();
+void FileFilterProxyModel::sort(int column, Qt::SortOrder order) {
+    if (sourceModel()) sourceModel()->sort(column, order);
+}
 
-    if (leftIsDir != rightIsDir && AppSettings::instance().foldersFirst()) {
-        return (sortOrder() == Qt::AscendingOrder) ? leftIsDir : !leftIsDir;
+QVariant FileFilterProxyModel::data(const QModelIndex &index, int role) const {
+    if (role != FileSystemModel::GroupTitleRole) return QSortFilterProxyModel::data(index, role);
+    const QVariant group = QSortFilterProxyModel::data(index, FileSystemModel::GroupRole);
+    if (!group.isValid()) return {};
+    for (int row = index.row() - 1; row >= 0; --row) {        // past unfolded contents, to the item above
+        const QVariant above = QSortFilterProxyModel::data(this->index(row, 0), FileSystemModel::GroupRole);
+        if (!above.isValid()) continue;
+        if (above == group) return {};
+        break;
     }
-
-    int col = source_left.column();
-    if (col == FileSystemModel::ColSize) {
-        qint64 sizeLeft = source_left.data(FileSystemModel::SizeBytesRole).toLongLong();
-        qint64 sizeRight = source_right.data(FileSystemModel::SizeBytesRole).toLongLong();
-        return sizeLeft < sizeRight;
-    } else if (col == FileSystemModel::ColModified) {
-        QDateTime dtLeft = source_left.data(FileSystemModel::LastModifiedRole).toDateTime();
-        QDateTime dtRight = source_right.data(FileSystemModel::LastModifiedRole).toDateTime();
-        return dtLeft < dtRight;
-    }
-
-    return FileSystemModel::naturalOrder().compare(source_left.data().toString(),
-                                                  source_right.data().toString()) < 0;
+    return FileSystemModel::groupTitle(static_cast<FileSystemModel*>(sourceModel())->groupBy(), group.toInt());
 }

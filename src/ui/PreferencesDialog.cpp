@@ -1,6 +1,8 @@
 #include "PreferencesDialog.h"
 #include "AppSettings.h"
 #include "ActionRegistry.h"
+#include "CustomActions.h"
+#include "Translation.h"
 #include <QVBoxLayout>
 #include <QSizeGrip>
 #include <QToolButton>
@@ -104,7 +106,7 @@ void ThemeCardWidget::paintEvent(QPaintEvent *) {
     p.setPen(Qt::NoPen); p.setBrush(QColor(c.accent));
     p.drawEllipse(QPointF(nameRect.right() - 6, nameRect.center().y()), 5, 5);
     if (m_isSelected) {                                                                          // check mark in the dot
-        p.setPen(QPen(QColor(c.accent).lightness() > 140 ? QColor("#101014") : Qt::white, 1.6));
+        p.setPen(QPen(QColor(ThemeManager::readableOn(c.accent)), 1.6));
         p.drawPolyline(QPolygonF({ QPointF(nameRect.right() - 8.5, nameRect.center().y()), QPointF(nameRect.right() - 6.5, nameRect.center().y() + 2), QPointF(nameRect.right() - 3.5, nameRect.center().y() - 2) }));
     }
 }
@@ -298,7 +300,8 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
     m_nav->setFrameShape(QFrame::NoFrame);
     m_nav->setIconSize(QSize(18, 18));
     m_nav->setFocusPolicy(Qt::NoFocus);
-    for (const char *text : { QT_TR_NOOP("Appearance"), QT_TR_NOOP("Layout"), QT_TR_NOOP("Toolbar"), QT_TR_NOOP("Shortcuts") })
+    for (const char *text : { QT_TR_NOOP("Appearance"), QT_TR_NOOP("Layout"), QT_TR_NOOP("Toolbar"), QT_TR_NOOP("Shortcuts"),
+                              QT_TR_NOOP("Files"), QT_TR_NOOP("Actions") })
         m_nav->addItem(new QListWidgetItem(tr(text)));
     railLayout->addWidget(m_nav, 1);
     auto *hint = new QLabel(tr("Changes apply instantly."), rail);
@@ -326,7 +329,7 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
     bodyLayout->addWidget(topRow);
 
     m_stack = new QStackedWidget(body);
-    for (int i = 0; i < 4; ++i) m_stack->addWidget(new QWidget(this)); // placeholders, replaced lazily
+    for (int i = 0; i < kPages; ++i) m_stack->addWidget(new QWidget(this)); // placeholders, replaced lazily
     bodyLayout->addWidget(m_stack, 1);
 
     auto *grip = new QSizeGrip(body);
@@ -352,8 +355,9 @@ void PreferencesDialog::refreshNavIcons() {
     struct Page { const char *icon; const char *fallback; };
     // Symbolic glyphs tint cleanly; full-colour icons would become blobs.
     const Page pages[] = { { "applications-graphics-symbolic", "color-select-symbolic" }, { "view-list-details-symbolic", "view-list-details" },
-                           { "preferences-other-symbolic", "configure-toolbars" }, { "input-keyboard-symbolic", "input-keyboard" } };
-    for (int i = 0; i < m_nav->count() && i < 4; ++i) {
+                           { "preferences-other-symbolic", "configure-toolbars" }, { "input-keyboard-symbolic", "input-keyboard" },
+                           { "folder-symbolic", "folder" }, { "system-run-symbolic", "system-run" } };
+    for (int i = 0; i < m_nav->count() && i < kPages; ++i) {
         QIcon icon;
         icon.addPixmap(ThemeManager::tintedIcon(pages[i].icon, pages[i].fallback, QColor(ThemeManager::TEXT_SECONDARY), 18), QIcon::Normal);
         icon.addPixmap(ThemeManager::tintedIcon(pages[i].icon, pages[i].fallback, QColor(ThemeManager::ACCENT), 18), QIcon::Selected);
@@ -399,20 +403,22 @@ void PreferencesDialog::applyStyle() {
         "#TransferBtn { background: %8; border: 1px solid %2; border-radius: 8px; padding: 6px; }"
         "#TransferBtn:hover { background: %6; border-color: %7; }"
     ).arg(ThemeManager::BG_SURFACE, ThemeManager::BORDER, ThemeManager::TEXT_SECONDARY, ThemeManager::TEXT_MUTED,
-          ThemeManager::TEXT_PRIMARY, ThemeManager::ACCENT_SOFT, ThemeManager::ACCENT, ThemeManager::BG_BASE, ThemeManager::BG_OVERLAY)
+          ThemeManager::TEXT_PRIMARY, ThemeManager::ACCENT_SOFT, ThemeManager::ACCENT, ThemeManager::BG_BASE, ThemeManager::isDark() ? ThemeManager::BG_OVERLAY : ThemeManager::BG_SURFACE)
      .arg(ThemeManager::cardRadius()).arg(r)));
     refreshNavIcons();
 }
 
 void PreferencesDialog::showPage(int index) {
-    if (index < 0 || index >= 4) return;
+    if (index < 0 || index >= kPages) return;
     if (!m_pages[index]) {
         QWidget *page = nullptr;
         switch (index) {
             case 0: page = buildAppearancePage(); break;
             case 1: page = buildLayoutPage(); break;
             case 2: page = buildToolbarPage(); break;
-            default: page = buildShortcutsPage(); break;
+            case 3: page = buildShortcutsPage(); break;
+            case 4: page = buildFilesPage(); break;
+            default: page = buildActionsPage(); break;
         }
         // Scrolling the page must never change a value in passing: combos, spin boxes and
         // sliders ignore the wheel (scroll bars keep it).
@@ -850,6 +856,7 @@ QWidget* PreferencesDialog::buildShortcutsPage() {
     layout->addWidget(section(content, tr("Bindings"), tr("Reset all"), &resetAll));
     auto *card = new SettingsCard(content);
     auto *table = new QTableWidget(card);
+    table->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     table->setColumnCount(3);
     table->setHorizontalHeaderLabels({ tr("Action"), tr("Shortcut"), tr("Default") });
     table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
@@ -936,4 +943,124 @@ QWidget* PreferencesDialog::buildShortcutsPage() {
     row->addWidget(resetOne);
     layout->addLayout(row);
     return content;
+}
+
+// ── Files ─────────────────────────────────────────────────────────────────────
+
+QWidget* PreferencesDialog::buildFilesPage() {
+    QVBoxLayout *layout = nullptr;
+    QWidget *content = pageContent(tr("Files"), tr("How BitFM copies, opens and lists things."), layout);
+    auto toggle = [this](SettingsCard *card, const QString &title, const QString &hint, const char *key, bool fallback) {
+        auto *check = new QCheckBox(card);
+        check->setAccessibleName(title);
+        check->setChecked(AppSettings::instance().option(key, fallback));
+        connect(check, &QCheckBox::toggled, this, [key](bool on) { AppSettings::instance().setOption(key, on); });
+        card->addRow(title, hint, check);
+    };
+
+    layout->addWidget(section(content, tr("Copying and Moving")));
+    auto *copying = new SettingsCard(content);
+    toggle(copying, tr("Verify copies"), tr("Reads every copied file back and compares checksums. Slower, and worth it for failing or removable drives."), "transfers/verify", false);
+    toggle(copying, tr("Ask when dropping files"), tr("Offers Move, Copy and Link. Hold Shift, Ctrl or both to skip the question."), "drop/ask", true);
+    layout->addWidget(copying);
+
+    layout->addWidget(section(content, tr("Windows and Lists")));
+    auto *lists = new SettingsCard(content);
+    toggle(lists, tr("Reopen tabs at startup"), tr("Brings back the tabs from last time, unless BitFM is started with a folder."), "session/restore", true);
+    toggle(lists, tr("Folder sizes in list view"), tr("Adds up folder contents in the background. Network drives are left out."), "view/folderSizes", true);
+    layout->addWidget(lists);
+
+    layout->addWidget(section(content, tr("Language")));
+    auto *languageCard = new SettingsCard(content);
+    auto *language = new QComboBox(languageCard);
+    language->addItem(tr("Same as System"), QString());
+    for (const auto &[code, name] : Translation::available()) language->addItem(name, code);
+    language->setCurrentIndex(qMax(0, language->findData(AppSettings::instance().language())));
+    connect(language, &QComboBox::currentIndexChanged, this, [language]() { AppSettings::instance().setLanguage(language->currentData().toString()); });
+    languageCard->addRow(tr("Interface language"), tr("Used the next time BitFM starts."), language, 180);
+    layout->addWidget(languageCard);
+
+    layout->addStretch(1);
+    return scrollPage(content);
+}
+
+// ── Actions ───────────────────────────────────────────────────────────────────
+
+QWidget* PreferencesDialog::buildActionsPage() {
+    QVBoxLayout *layout = nullptr;
+    QWidget *content = pageContent(tr("Actions"), tr("Your own commands for the right-click menu."), layout);
+
+    layout->addWidget(section(content, tr("Commands")));
+    auto *card = new SettingsCard(content);
+    auto *table = new QTableWidget(0, 3, card);
+    table->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    table->setAccessibleName(tr("Commands"));
+    table->setHorizontalHeaderLabels({ tr("Name"), tr("Command"), tr("Shown For") });
+    table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    table->setColumnWidth(0, 170);
+    table->setColumnWidth(2, 130);
+    table->verticalHeader()->hide();
+    table->verticalHeader()->setDefaultSectionSize(36);
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setShowGrid(false);
+    table->setMinimumHeight(220);
+
+    auto save = [table]() {
+        QList<CustomAction> actions;
+        for (int row = 0; row < table->rowCount(); ++row) {
+            const auto *name = table->item(row, 0), *command = table->item(row, 1);
+            const auto *target = qobject_cast<QComboBox*>(table->cellWidget(row, 2));
+            if (!name || !command || !target) return;                 // still being added
+            actions << CustomAction { name->text().trimmed(), command->text().trimmed(), target->currentIndex() };
+        }
+        CustomAction::saveAll(actions);
+    };
+    auto add = [this, table, save](const CustomAction &action) {
+        const QSignalBlocker quiet(table);
+        const int row = table->rowCount();
+        table->insertRow(row);
+        table->setItem(row, 0, new QTableWidgetItem(action.name));
+        table->setItem(row, 1, new QTableWidgetItem(action.command));
+        auto *target = new QComboBox(table);
+        target->addItems({ tr("Everything"), tr("Files"), tr("Folders") });
+        target->setCurrentIndex(qBound(0, action.target, 2));
+        connect(target, &QComboBox::currentIndexChanged, table, save);
+        table->setCellWidget(row, 2, target);
+        return row;
+    };
+    for (const CustomAction &action : CustomAction::all()) add(action);
+    connect(table, &QTableWidget::itemChanged, table, save);
+    card->addWidget(table);
+
+    auto *addBtn = new QPushButton(tr("Add"), card), *removeBtn = new QPushButton(tr("Remove"), card);
+    for (QPushButton *b : { addBtn, removeBtn }) b->setProperty("class", "outline");
+    auto *buttons = new QHBoxLayout;
+    buttons->addWidget(addBtn);
+    buttons->addWidget(removeBtn);
+    connect(addBtn, &QPushButton::clicked, table, [table, add]() {
+        const int row = add({ tr("New Action"), QString(), CustomAction::Everything });
+        table->setCurrentCell(row, 0);
+        table->editItem(table->item(row, 0));
+    });
+    connect(removeBtn, &QPushButton::clicked, table, [table, save]() {
+        if (table->currentRow() < 0) return;
+        table->removeRow(table->currentRow());
+        save();
+    });
+    card->addRow(tr("Placeholders"), tr("%f first item, %F all items, %n its name, %d the folder. Without one, the items are added at the end. Example: ffmpeg -i %f %f.mp3"), buttons);
+    layout->addWidget(card);
+
+    layout->addWidget(section(content, tr("Scripts")));
+    auto *scripts = new SettingsCard(content);
+    auto *open = new QPushButton(tr("Open Scripts Folder"), scripts);
+    open->setProperty("class", "outline");
+    connect(open, &QPushButton::clicked, this, []() {
+        QDir().mkpath(CustomAction::scriptsFolder());
+        QDesktopServices::openUrl(QUrl::fromLocalFile(CustomAction::scriptsFolder()));
+    });
+    scripts->addRow(tr("Scripts menu"), tr("Executable files in this folder show up under Scripts and get the selected items as arguments."), open);
+    layout->addWidget(scripts);
+
+    layout->addStretch(1);
+    return scrollPage(content);
 }

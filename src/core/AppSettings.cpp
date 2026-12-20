@@ -389,3 +389,21 @@ void AppSettings::setToolbarItems(const QStringList &ids) {
     QSettings().setValue("toolbar/items", ids);
     emit toolbarItemsChanged();
 }
+
+bool AppSettings::option(const QString &key, bool fallback) const { return QSettings().value(key, fallback).toBool(); }
+
+void AppSettings::setOption(const QString &key, bool on) {
+    QSettings().setValue(key, on);
+    emit optionChanged(key, on);
+}
+
+QString AppSettings::language() const { return QSettings().value("interface/language").toString(); }
+void AppSettings::setLanguage(const QString &code) { QSettings().setValue("interface/language", code); }
+
+int AppSettings::groupBy() const { return qBound(0, QSettings().value("view/groupBy", 0).toInt(), 2); }
+
+void AppSettings::setGroupBy(int mode) {
+    if (groupBy() == mode) return;
+    QSettings().setValue("view/groupBy", mode);
+    emit groupByChanged(mode);
+}

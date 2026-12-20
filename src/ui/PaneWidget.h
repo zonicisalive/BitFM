@@ -35,6 +35,9 @@ public slots:
     bool reopenClosedTab();          // brings back the most recently closed tab
     void nextTab();
     void previousTab();
+    QStringList tabPaths() const;                              // for the next start
+    int currentIndex() const { return m_tabWidget->currentIndex(); }
+    void restoreTabs(const QStringList &paths, int current);   // replaces the tabs there are
     void navigateTo(const QString &path);
     void setSearchVisible(bool on);
 
@@ -44,6 +47,7 @@ signals:
     void statusMessageRequested(const QString &msg);
     void tabCountChanged(int count);
     void fileSelectionChanged(const QStringList &selectedPaths);
+    void contentsLoaded();          // the tab on show was read again
     void zoomChanged(int newSize);
     void quickPreviewRequested();
     void searchVisibilityChanged(bool on);
