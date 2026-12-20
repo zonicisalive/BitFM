@@ -33,6 +33,7 @@ static const ActionRegistry::Spec kSpecs[] = {
     { "file.copy_path",    QT_TR_NOOP("Copy Path"),                "edit-copy",            "Ctrl+Shift+C",    QT_TR_NOOP("Files"), false },
     { "file.duplicate",    QT_TR_NOOP("Duplicate"),                "edit-copy",            "Ctrl+Shift+D",    QT_TR_NOOP("Files"), false },
     { "file.invert",       QT_TR_NOOP("Invert Selection"),         "edit-select-invert",   "Ctrl+I",          QT_TR_NOOP("Files"), false },
+    { "file.select_pattern",QT_TR_NOOP("Select Matching…"),        "edit-select",          "Ctrl+S",          QT_TR_NOOP("Files"), false },
     { "file.rename",       QT_TR_NOOP("Rename"),                   "edit-rename",          "F2",              QT_TR_NOOP("Files"), false },
     { "file.batch_rename", QT_TR_NOOP("Batch Rename"),             "edit-rename",          "Shift+F2",        QT_TR_NOOP("Files"), false },
     { "file.trash",        QT_TR_NOOP("Move to Trash"),            "user-trash",           "Del",             QT_TR_NOOP("Files"), false },

@@ -446,6 +446,7 @@ void MainWindow::setupActions() {
         });
     }
     connect(A("file.invert"),       &QAction::triggered, this, withView([](FileViewWidget *v) { v->invertSelection(); }));
+    connect(A("file.select_pattern"), &QAction::triggered, this, withView([](FileViewWidget *v) { v->onSelectPatternAction(); }));
     connect(A("file.copy_path"),    &QAction::triggered, this, withView([](FileViewWidget *v) { v->onCopyPathAction(); }));
     connect(A("file.duplicate"),    &QAction::triggered, this, withView([](FileViewWidget *v) { v->onDuplicateAction(); }));
     connect(A("file.rename"),       &QAction::triggered, this, withView([](FileViewWidget *v) { v->onRenameAction(); }));
@@ -540,6 +541,7 @@ void MainWindow::buildMenus() {
     for (const char *id : { "file.cut", "file.copy", "file.paste" }) editMenu->addAction(A(id));
     editMenu->addSeparator();
     editMenu->addAction(A("file.select_all"));
+    editMenu->addAction(A("file.select_pattern"));
     editMenu->addAction(A("file.invert"));
     editMenu->addSeparator();
     editMenu->addAction(A("file.undo"));
@@ -781,7 +783,8 @@ void MainWindow::updateStatusBar() {
     } else {
         qint64 selBytes = 0;
         for (const QString &p : selected) {
-            selBytes += QFileInfo(p).size();
+            const QFileInfo fi(p);
+            if (!fi.isDir()) selBytes += fi.size();   // a folder's own inode size means nothing to the user
         }
         m_statusItemCount->setText(tr("%1 of %2 items selected · %3")
             .arg(selected.size())

@@ -19,6 +19,16 @@
 #include <QApplication>
 #include <QStyle>
 
+// Completes "~/Doc" as well as absolute paths.
+class PathCompleter : public QCompleter {
+public:
+    using QCompleter::QCompleter;
+    QStringList splitPath(const QString &path) const override {
+        if (!path.startsWith("~/")) return QCompleter::splitPath(path);
+        return QCompleter::splitPath(UserEnvironment::realUserHome() + path.mid(1));
+    }
+};
+
 BreadcrumbBar::BreadcrumbBar(QWidget *parent)
     : QWidget(parent)
 {
@@ -57,7 +67,7 @@ BreadcrumbBar::BreadcrumbBar(QWidget *parent)
     m_completerModel = new QFileSystemModel(this);
     m_completerModel->setFilter(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden);
     m_completerModel->setRootPath(QDir::rootPath());
-    auto *completer = new QCompleter(m_completerModel, this);
+    auto *completer = new PathCompleter(m_completerModel, this);
     completer->setCompletionMode(QCompleter::PopupCompletion);
     completer->setCaseSensitivity(Qt::CaseInsensitive);
     m_pathEdit->setCompleter(completer);
@@ -143,6 +153,14 @@ void BreadcrumbBar::activateEditMode() {
     m_pathEdit->setFocus();
 }
 
+void BreadcrumbBar::editPath(const QString &text) {
+    activateEditMode();
+    m_pathEdit->setText(text);
+    m_pathEdit->deselect();
+    m_pathEdit->end(false);
+    if (QCompleter *c = m_pathEdit->completer()) { c->setCompletionPrefix(text); c->complete(); }
+}
+
 void BreadcrumbBar::activateBreadcrumbMode() {
     setErrorStyle(false);
     m_stackedWidget->setCurrentWidget(m_breadcrumbContainer);
@@ -170,10 +188,9 @@ void BreadcrumbBar::onPathEntered() {
     QString targetPath = m_pathEdit->text().trimmed();
     if (targetPath.isEmpty()) return;
 
-    QString candidate = targetPath;
-    if (candidate.startsWith("~")) candidate.replace(0, 1, QDir::homePath());
-    else if (!candidate.startsWith("/")) candidate = QDir(m_currentPath).absoluteFilePath(candidate);
-    candidate = QDir::cleanPath(candidate);
+    // Virtual places (recent:, tags:) are not a base for relative paths.
+    const QString base = m_currentPath.startsWith('/') ? m_currentPath : UserEnvironment::realUserHome();
+    const QString candidate = UserEnvironment::resolveTypedPath(targetPath, base);
     QFileInfo info(candidate);
 
     if (!info.exists()) {
@@ -405,11 +422,14 @@ bool BreadcrumbBar::eventFilter(QObject *watched, QEvent *event) {
             activateBreadcrumbMode();
             return true;
         }
-        if (event->type() == QEvent::FocusOut) activateBreadcrumbMode();
+        // The completion popup taking focus is not the user leaving the editor.
+        if (event->type() == QEvent::FocusOut && static_cast<QFocusEvent*>(event)->reason() != Qt::PopupFocusReason)
+            activateBreadcrumbMode();
         return QWidget::eventFilter(watched, event);
     }
     auto *btn = qobject_cast<QToolButton*>(watched);
-    if (btn && btn->property("crumb").toBool()) {
+    const bool mouse = event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseMove || event->type() == QEvent::MouseButtonRelease;
+    if (mouse && btn && btn->property("crumb").toBool()) {
         auto *me = static_cast<QMouseEvent*>(event);
         switch (event->type()) {
         case QEvent::MouseButtonPress:

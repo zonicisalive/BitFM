@@ -1,5 +1,6 @@
 #include "SearchBarWidget.h"
 #include "ThemeManager.h"
+#include "UserEnvironment.h"
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QKeyEvent>
@@ -126,6 +127,15 @@ void SearchBarWidget::updateMatchCount(int matchCount, int totalCount) {
 }
 
 void SearchBarWidget::onTextChanged(const QString &text) {
+    // "/", "~", "./" or a pasted file:// URL is a location, not a name to filter by:
+    // hand it to the location editor instead of reporting "No matches".
+    if (UserEnvironment::looksLikePath(text)) {
+        const QString location = text.trimmed();
+        deactivate();
+        emit searchClosed();
+        emit locationTyped(location);
+        return;
+    }
     if (text.isEmpty()) m_matchCountLabel->hide();
     refreshLook();
     emit searchChanged(text, m_regexBtn->isChecked());

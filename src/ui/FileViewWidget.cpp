@@ -35,6 +35,8 @@
 #include "UserEnvironment.h"
 #include <QTimer>
 #include <QScrollBar>
+#include <QScopeGuard>
+#include <QRegularExpression>
 
 class FileRowDelegate : public QStyledItemDelegate {
 public:
@@ -534,6 +536,10 @@ FileViewWidget::FileViewWidget(FileSystemModel *model, FileFilterProxyModel *pro
     connect(m_proxyModel, &QAbstractItemModel::modelReset, this, &FileViewWidget::updateEmptyState);
     connect(m_proxyModel, &QAbstractItemModel::layoutChanged, this, &FileViewWidget::updateEmptyState);
     connect(m_sourceModel, &FileSystemModel::directoryLoaded, this, &FileViewWidget::updateEmptyState);
+    connect(m_proxyModel, &QAbstractItemModel::modelAboutToBeReset, this, [this]() {
+        if (QAbstractItemView *v = currentActiveView()) m_scrollBeforeReload = v->verticalScrollBar()->value();
+    });
+    connect(m_sourceModel, &FileSystemModel::directoryLoaded, this, &FileViewWidget::restoreAfterReload);
     connect(m_sourceModel, &FileSystemModel::directoryLoaded, this, [this](const QString &path) {
         if (m_selectAfterLoad.isEmpty()) return;
         // The watcher usually reloads once more right after a create or rename, which would wipe the
@@ -858,6 +864,8 @@ void FileViewWidget::setupListView() {
 }
 
 void FileViewWidget::setViewMode(ViewMode mode) {
+    const QStringList selected = mode == m_viewMode ? QStringList() : selectedPaths();   // each view has its own selection
+    const auto carryOver = qScopeGuard([&]() { if (!selected.isEmpty()) selectFiles(selected); });
     m_viewMode = mode;
     if (mode == ViewMode::DetailedList) {
         m_stackedWidget->setCurrentWidget(m_tableView);
@@ -1061,12 +1069,14 @@ void FileViewWidget::selectFiles(const QStringList &filePaths) {
     QItemSelection selection;
     QModelIndex firstFoundIndex;
 
-    QSet<QString> targetNames;
+    // By path only: search results and Recent can hold several files of the same name, and
+    // selecting a namesake would put the wrong file in line for the next delete.
     QSet<QString> targetPaths;
     for (const QString &p : filePaths) {
-        QString clean = QDir::cleanPath(p);
-        targetPaths.insert(clean);
-        targetNames.insert(QFileInfo(clean).fileName());
+        const QFileInfo fi(p);
+        targetPaths.insert(QDir::cleanPath(p));
+        const QString realDir = QFileInfo(fi.absolutePath()).canonicalFilePath();   // folder reached through a symlink
+        if (!realDir.isEmpty()) targetPaths.insert(QDir(realDir).filePath(fi.fileName()));
     }
 
     int totalRows = m_proxyModel->rowCount();
@@ -1076,7 +1086,7 @@ void FileViewWidget::selectFiles(const QStringList &filePaths) {
         const FileItem *item = m_sourceModel->itemForIndex(srcIdx);
         if (!item) continue;
 
-        if (targetPaths.contains(QDir::cleanPath(item->absolutePath)) || targetNames.contains(item->name)) {
+        if (targetPaths.contains(QDir::cleanPath(item->absolutePath))) {
             QModelIndex rightIdx = (m_viewMode == ViewMode::DetailedList)
                 ? m_proxyModel->index(row, m_proxyModel->columnCount() - 1)
                 : proxyIdx;
@@ -1089,7 +1099,7 @@ void FileViewWidget::selectFiles(const QStringList &filePaths) {
 
     if (!selection.isEmpty() && firstFoundIndex.isValid()) {
         view->selectionModel()->select(selection, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
-        view->setCurrentIndex(firstFoundIndex);
+        view->selectionModel()->setCurrentIndex(firstFoundIndex, QItemSelectionModel::NoUpdate);   // the view's own setter would drop the rest
         view->scrollTo(firstFoundIndex, QAbstractItemView::PositionAtCenter);
         m_pendingSelectPaths.clear();
         emit fileSelectionChanged(selectedPaths());
@@ -1115,7 +1125,82 @@ void FileViewWidget::onItemDoubleClicked(const QModelIndex &proxyIndex) {
 }
 
 void FileViewWidget::onSelectionChanged(const QItemSelection &, const QItemSelection &) {
-    emit fileSelectionChanged(selectedPaths());
+    if (m_restoring) return;
+    m_lastSelection = selectedPaths();
+    emit fileSelectionChanged(m_lastSelection);
+}
+
+// A reload resets the model, which silently drops the selection and scroll position. Any change in
+// the folder (a download, say) triggers one, so put both back when the same folder comes in again.
+void FileViewWidget::restoreAfterReload(const QString &path) {
+    const bool sameFolder = path == m_loadedPath;
+    m_loadedPath = path;
+    const QStringList wanted = std::exchange(m_lastSelection, {});
+    QAbstractItemView *view = currentActiveView();
+    if (!sameFolder || !view || !view->selectionModel()) return;
+
+    QItemSelection selection;
+    QModelIndex first;
+    for (const QString &p : wanted) {
+        const int row = m_sourceModel->findRowByPath(p);
+        const QModelIndex idx = row < 0 ? QModelIndex() : m_proxyModel->mapFromSource(m_sourceModel->index(row, 0));
+        if (!idx.isValid()) continue;
+        selection.select(idx, idx);
+        if (!first.isValid()) first = idx;
+    }
+    if (first.isValid()) {
+        m_restoring = true;
+        view->selectionModel()->setCurrentIndex(first, QItemSelectionModel::NoUpdate);
+        view->selectionModel()->select(selection, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+        m_restoring = false;
+        m_lastSelection = selectedPaths();
+    }
+    QTimer::singleShot(0, view, [view, y = m_scrollBeforeReload]() { view->verticalScrollBar()->setValue(y); });   // after layout
+    if (m_lastSelection.size() != wanted.size()) emit fileSelectionChanged(m_lastSelection);
+}
+
+// Enter, or Open on several items: files go to their applications together, folders to tabs.
+void FileViewWidget::openSelected() {
+    const QStringList selected = selectedPaths();
+    if (selected.isEmpty()) return;
+    if (selected.size() == 1 || m_pickerMode || FileOperations::isTrashPath(m_sourceModel->currentDirectory())) {
+        emit openPathRequested(selected.first());
+        return;
+    }
+    if (selected.size() > 10 && QMessageBox::question(this, tr("Open Items"),
+            tr("Open all %n items?", "", selected.size())) != QMessageBox::Yes) return;
+    QStringList files;
+    for (const QString &p : selected) {
+        if (FileSystemModel::isVirtualPath(p) || QFileInfo(p).isDir()) emit openInNewTabRequested(p);
+        else files << p;
+    }
+    if (!files.isEmpty()) AppLauncher::instance().openPaths(files);
+}
+
+void FileViewWidget::focusFirst() {
+    QAbstractItemView *view = currentActiveView();
+    const QModelIndex idx = m_proxyModel->index(0, 0);
+    if (!view || !idx.isValid()) return;
+    view->selectionModel()->setCurrentIndex(idx, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    view->scrollTo(idx);
+    view->setFocus();
+}
+
+void FileViewWidget::onSelectPatternAction() {
+    bool ok = false;
+    const QString pattern = QInputDialog::getText(this, tr("Select Items Matching"), tr("Pattern (for example *.jpg):"),
+                                                  QLineEdit::Normal, "*", &ok).trimmed();
+    QAbstractItemView *view = currentActiveView();
+    if (!ok || pattern.isEmpty() || !view) return;
+    const QRegularExpression rx(QRegularExpression::wildcardToRegularExpression(pattern), QRegularExpression::CaseInsensitiveOption);
+    QItemSelection selection;
+    int count = 0;
+    for (int row = 0, rows = m_proxyModel->rowCount(); row < rows; ++row) {
+        const QModelIndex idx = m_proxyModel->index(row, 0);
+        if (rx.match(idx.data().toString()).hasMatch()) { selection.select(idx, idx); ++count; }
+    }
+    view->selectionModel()->select(selection, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    emit statusMessageRequested(tr("Selected %n item(s)", "", count));
 }
 
 void FileViewWidget::onCustomContextMenuRequested(const QPoint &pos) {
@@ -1185,6 +1270,7 @@ void FileViewWidget::onCustomContextMenuRequested(const QPoint &pos) {
                 });
 
                 auto *newTabAct = menu.addAction(QIcon::fromTheme("tab-new"), tr("Open in New Tab"));
+                newTabAct->setVisible(!m_pickerMode);
                 connect(newTabAct, &QAction::triggered, this, [this, path = selected.first()]() {
                     emit openInNewTabRequested(path);
                 });
@@ -1213,16 +1299,14 @@ void FileViewWidget::onCustomContextMenuRequested(const QPoint &pos) {
                 });
             } else {
                 DesktopApp defApp = AppLauncher::instance().getDefaultApp(selected.first());
-                QString openLabel = defApp.name.isEmpty() ? tr("Open") : tr("Open with %1").arg(defApp.name);
+                QString openLabel = defApp.name.isEmpty() || m_pickerMode ? tr("Open") : tr("Open with %1").arg(defApp.name);
                 QIcon openIcon = defApp.name.isEmpty() ? QIcon::fromTheme("document-open") : defApp.icon();
 
                 auto *openAct = menu.addAction(openIcon, openLabel);
                 QFont boldFont = openAct->font();
                 boldFont.setBold(true);
                 openAct->setFont(boldFont);
-                connect(openAct, &QAction::triggered, this, [path = selected.first()]() {
-                    AppLauncher::instance().openPath(path);
-                });
+                connect(openAct, &QAction::triggered, this, &FileViewWidget::openSelected);
 
                 // "Open With..." Submenu
                 QMenu *openWithMenu = menu.addMenu(QIcon::fromTheme("system-run", QIcon::fromTheme("application-x-executable")), tr("Open With"));
@@ -1248,9 +1332,7 @@ void FileViewWidget::onCustomContextMenuRequested(const QPoint &pos) {
         } else {
             // Multiple files selected
             auto *openAct = menu.addAction(QIcon::fromTheme("document-open"), tr("Open (%1 Items)").arg(selected.size()));
-            connect(openAct, &QAction::triggered, this, [selected]() {
-                AppLauncher::instance().openPaths(selected);
-            });
+            connect(openAct, &QAction::triggered, this, &FileViewWidget::openSelected);
 
             auto *openWithAct = menu.addAction(QIcon::fromTheme("system-run", QIcon::fromTheme("application-x-executable")), tr("Open With…"));
             connect(openWithAct, &QAction::triggered, this, [this, selected]() {
@@ -1338,10 +1420,9 @@ void FileViewWidget::onCustomContextMenuRequested(const QPoint &pos) {
 
         // Compress Operations
         QMenu *compressMenu = menu.addMenu(QIcon::fromTheme("archive-insert"), tr("Compress"));
-        auto *zipAct   = compressMenu->addAction(tr("Compress to .zip"));
-        auto *tarXzAct = compressMenu->addAction(tr("Compress to .tar.xz"));
-        connect(zipAct,   &QAction::triggered, this, &FileViewWidget::onCompressZipAction);
-        connect(tarXzAct, &QAction::triggered, this, &FileViewWidget::onCompressTarXzAction);
+        for (const char *format : { "zip", "tar.xz", "tar.gz" })
+            connect(compressMenu->addAction(tr("Compress to .%1").arg(format)), &QAction::triggered, this,
+                    [this, format]() { compressSelected(QString::fromLatin1(format)); });
 
         // Git Actions if inside repo
         if (GitStatusProvider::instance().isGitRepository(m_sourceModel->currentDirectory())) {
@@ -1398,6 +1479,28 @@ void FileViewWidget::onCustomContextMenuRequested(const QPoint &pos) {
         connect(mdDocAct,    &QAction::triggered, this, [createDoc]() { createDoc("README.md"); });
         connect(pyDocAct,    &QAction::triggered, this, [createDoc]() { createDoc("main.py"); });
         connect(shDocAct,    &QAction::triggered, this, [createDoc]() { createDoc("script.sh"); });
+
+        // The user's own templates, from the XDG Templates folder (which equals home when disabled).
+        const QString templates = UserEnvironment::userPlacePath(QStandardPaths::TemplatesLocation, "Templates");
+        if (!templates.isEmpty() && QDir::cleanPath(templates) != QDir::cleanPath(UserEnvironment::realUserHome())) {
+            const QFileInfoList files = QDir(templates).entryInfoList(QDir::Files, QDir::Name);
+            if (!files.isEmpty()) docMenu->addSeparator();
+            for (const QFileInfo &tpl : files) {
+                connect(docMenu->addAction(tpl.completeBaseName()), &QAction::triggered, this, [this, tpl]() {
+                    bool ok = false;
+                    const QString name = askName(this, tr("New Document"), tr("File Name:"), tpl.fileName(), &ok).trimmed();
+                    if (!ok || name.isEmpty()) return;
+                    const QString dest = QDir(m_sourceModel->currentDirectory()).filePath(name);
+                    if (name.contains('/') || !QFile::copy(tpl.absoluteFilePath(), dest)) {   // copy() never overwrites
+                        QMessageBox::warning(this, tr("Error"), QFileInfo::exists(dest)
+                            ? tr("A file named '%1' already exists.").arg(name) : tr("Failed to create file."));
+                        return;
+                    }
+                    selectAfterLoad({ dest });
+                    m_sourceModel->refresh();
+                });
+            }
+        }
 
         if (hasClipboardFiles()) {
             bool isCut = false;
@@ -1563,7 +1666,7 @@ void FileViewWidget::onCopyUriAction() {
     const QStringList selected = selectedPaths();
     if (selected.isEmpty()) return;
     QStringList uris;
-    for (const QString &p : selected) uris << QUrl::fromLocalFile(p).toString();
+    for (const QString &p : selected) uris << QUrl::fromLocalFile(p).toString(QUrl::FullyEncoded);
     QGuiApplication::clipboard()->setText(uris.join('\n'));
     emit statusMessageRequested(tr("Copied %n URI(s)", "", uris.size()));
 }
@@ -1611,44 +1714,19 @@ void FileViewWidget::onBatchRenameAction() {
     dlg.exec();
 }
 
-void FileViewWidget::onCompressZipAction() {
-    QStringList selected = selectedPaths();
-    if (selected.isEmpty()) return;
+void FileViewWidget::compressSelected(const QString &format) {
+    const QStringList selected = selectedPaths();
+    const QDir dir(m_sourceModel->currentDirectory());
+    if (selected.isEmpty() || !dir.path().startsWith('/')) return;   // virtual locations cannot hold the archive
 
-    QString base = QFileInfo(selected.first()).baseName();
-    if (selected.size() > 1) {
-        base = QFileInfo(m_sourceModel->currentDirectory()).fileName();
-        if (base.isEmpty() || base == "/") base = "Archive";
-    }
-    QString destZip = QDir(m_sourceModel->currentDirectory()).filePath(base + ".zip");
-    int suffix = 1;
-    while (QFile::exists(destZip)) {
-        destZip = QDir(m_sourceModel->currentDirectory()).filePath(QString("%1 (%2).zip").arg(base).arg(suffix++));
-    }
+    const QFileInfo first(selected.first());
+    QString base = first.isDir() ? first.fileName() : first.completeBaseName();
+    if (selected.size() > 1) base = dir.dirName();
+    if (base.isEmpty()) base = selected.size() > 1 ? QString("Archive") : first.fileName();   // ".bashrc" has no base name
 
-    if (m_fileOps.compressFiles(selected, destZip, "zip", this)) {
-        m_sourceModel->refresh();
-    }
-}
-
-void FileViewWidget::onCompressTarXzAction() {
-    QStringList selected = selectedPaths();
-    if (selected.isEmpty()) return;
-
-    QString base = QFileInfo(selected.first()).baseName();
-    if (selected.size() > 1) {
-        base = QFileInfo(m_sourceModel->currentDirectory()).fileName();
-        if (base.isEmpty() || base == "/") base = "Archive";
-    }
-    QString destTar = QDir(m_sourceModel->currentDirectory()).filePath(base + ".tar.xz");
-    int suffix = 1;
-    while (QFile::exists(destTar)) {
-        destTar = QDir(m_sourceModel->currentDirectory()).filePath(QString("%1 (%2).tar.xz").arg(base).arg(suffix++));
-    }
-
-    if (m_fileOps.compressFiles(selected, destTar, "tar.xz", this)) {
-        m_sourceModel->refresh();
-    }
+    QString dest = dir.filePath(base + "." + format);
+    for (int n = 1; QFile::exists(dest); ++n) dest = dir.filePath(QString("%1 (%2).%3").arg(base).arg(n).arg(format));
+    if (m_fileOps.compressFiles(selected, dest, format, this)) m_sourceModel->refresh();
 }
 
 void FileViewWidget::onExtractHereAction() {
@@ -1749,6 +1827,7 @@ void FileViewWidget::onTrashAction() {
         return;
     }
     m_fileOps.moveToTrash(selected, this);
+    m_sourceModel->refresh();   // search results and Recent are not covered by the folder watcher
 }
 
 void FileViewWidget::onDeletePermanentlyAction() {
@@ -1757,7 +1836,9 @@ void FileViewWidget::onDeletePermanentlyAction() {
     auto reply = QMessageBox::question(this, tr("Permanent Deletion"),
         tr("Permanently delete %1 item(s)? This cannot be undone.").arg(selected.size()),
         QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-    if (reply == QMessageBox::Yes) m_fileOps.deletePermanently(selected, this);
+    if (reply != QMessageBox::Yes) return;
+    m_fileOps.deletePermanently(selected, this);
+    m_sourceModel->refresh();
 }
 
 static QMimeData* createClipboardMimeData(const QStringList &paths, bool isCut) {
@@ -1768,7 +1849,7 @@ static QMimeData* createClipboardMimeData(const QStringList &paths, bool isCut) 
     for (const QString &p : paths) {
         QUrl u = QUrl::fromLocalFile(p);
         urls.append(u);
-        nautilusData += u.toString() + "\n";
+        nautilusData += u.toString(QUrl::FullyEncoded) + "\n";
     }
 
     mime->setUrls(urls);
@@ -1853,10 +1934,13 @@ void FileViewWidget::onPasteAction() {
 
 void FileViewWidget::onOpenInTerminalAction() {
     QString dir = m_sourceModel->currentDirectory();
-    QStringList terms = { "foot", "kitty", "ptyxis", "alacritty", "gnome-terminal", "konsole", "xterm" };
+    if (!dir.startsWith('/')) dir = UserEnvironment::realUserHome();
+    QStringList terms = { "foot", "kitty", "ghostty", "wezterm", "ptyxis", "alacritty", "gnome-terminal", "konsole", "xfce4-terminal", "xterm" };
+    if (const QString preferred = qEnvironmentVariable("TERMINAL"); !preferred.isEmpty()) terms.prepend(preferred);
     for (const QString &t : terms) {
         if (QProcess::startDetached(t, {}, dir)) return;
     }
+    emit statusMessageRequested(tr("No terminal application found"));
 }
 
 void FileViewWidget::onPropertiesAction() {
@@ -1970,101 +2054,7 @@ bool FileViewWidget::eventFilter(QObject *watched, QEvent *event) {
                 return true;
             }
         } else if (event->type() == QEvent::KeyPress) {
-            QKeyEvent *ke = static_cast<QKeyEvent*>(event);
-            bool isCtrl = (ke->modifiers() & Qt::ControlModifier);
-            if (ke->matches(QKeySequence::Copy) || (isCtrl && ke->key() == Qt::Key_C)) {
-                onCopyAction();
-                return true;
-            } else if (ke->matches(QKeySequence::Cut) || (isCtrl && ke->key() == Qt::Key_X)) {
-                onCutAction();
-                return true;
-            } else if (ke->matches(QKeySequence::Paste) || (isCtrl && ke->key() == Qt::Key_V)) {
-                onPasteAction();
-                return true;
-            } else if (ke->matches(QKeySequence::SelectAll) || (isCtrl && ke->key() == Qt::Key_A)) {
-                selectAll();
-                return true;
-            } else if (ke->key() == Qt::Key_Delete) {
-                if (ke->modifiers() & Qt::ShiftModifier) onDeletePermanentlyAction();
-                else onTrashAction();
-                return true;
-            } else if (ke->key() == Qt::Key_F2) {
-                if (ke->modifiers() & Qt::ShiftModifier) onBatchRenameAction();
-                else onRenameAction();
-                return true;
-            } else if (ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter) {
-                QStringList selected = selectedPaths();
-                if (!selected.isEmpty()) {
-                    emit openPathRequested(selected.first());
-                }
-                return true;
-            } else if (ke->key() == Qt::Key_Space) {
-                emit previewRequested();
-                return true;
-            } else if (ke->key() == Qt::Key_Escape) {
-                if (QAbstractItemView *v = currentActiveView()) v->clearSelection();
-                return true;
-            } else if (ke->key() == Qt::Key_Backspace) {
-                QDir dir(m_sourceModel->currentDirectory());
-                if (dir.path().startsWith('/') && dir.cdUp()) emit openPathRequested(dir.absolutePath());
-                return true;
-            } else if (!isCtrl && !(ke->modifiers() & Qt::AltModifier)) {
-                if (ke->key() == Qt::Key_J) {
-                    QAbstractItemView *v = currentActiveView();
-                    if (v && v->model()) {
-                        QModelIndex cur = v->currentIndex();
-                        int nextRow = cur.isValid() ? qMin(cur.row() + 1, v->model()->rowCount() - 1) : 0;
-                        QModelIndex nextIdx = v->model()->index(nextRow, 0);
-                        if (nextIdx.isValid()) {
-                            v->setCurrentIndex(nextIdx);
-                            v->selectionModel()->select(nextIdx, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
-                            v->scrollTo(nextIdx);
-                        }
-                    }
-                    return true;
-                } else if (ke->key() == Qt::Key_K) {
-                    QAbstractItemView *v = currentActiveView();
-                    if (v && v->model()) {
-                        QModelIndex cur = v->currentIndex();
-                        int prevRow = cur.isValid() ? qMax(0, cur.row() - 1) : 0;
-                        QModelIndex prevIdx = v->model()->index(prevRow, 0);
-                        if (prevIdx.isValid()) {
-                            v->setCurrentIndex(prevIdx);
-                            v->selectionModel()->select(prevIdx, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
-                            v->scrollTo(prevIdx);
-                        }
-                    }
-                    return true;
-                } else if (ke->key() == Qt::Key_H) {
-                    QDir dir(m_sourceModel->currentDirectory());
-                    if (dir.path().startsWith('/') && dir.cdUp()) emit openPathRequested(dir.absolutePath()); // virtual locations have no parent
-                    return true;
-                } else if (ke->key() == Qt::Key_L) {
-                    QStringList selected = selectedPaths();
-                    if (!selected.isEmpty()) {
-                        emit openPathRequested(selected.first());
-                    }
-                    return true;
-                } else if (ke->key() == Qt::Key_Slash) {
-                    emit searchRequested();
-                    return true;
-                } else if (ke->key() == Qt::Key_G) {
-                    QAbstractItemView *v = currentActiveView();
-                    if (v && v->model() && v->model()->rowCount() > 0) {
-                        int targetRow = (ke->modifiers() & Qt::ShiftModifier) ? (v->model()->rowCount() - 1) : 0;
-                        QModelIndex idx = v->model()->index(targetRow, 0);
-                        if (idx.isValid()) {
-                            v->setCurrentIndex(idx);
-                            v->selectionModel()->select(idx, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
-                            v->scrollTo(idx);
-                        }
-                    }
-                    return true;
-                } else if (ke->key() == Qt::Key_Period) {
-                    AppSettings::instance().setShowHiddenFiles(!m_sourceModel->showHidden());
-                    return true;
-                }
-            }
+            if (handleKey(static_cast<QKeyEvent*>(event))) return true;
         }
     }
 
@@ -2085,56 +2075,49 @@ bool FileViewWidget::eventFilter(QObject *watched, QEvent *event) {
 }
 
 void FileViewWidget::keyPressEvent(QKeyEvent *event) {
-    bool isCtrl = (event->modifiers() & Qt::ControlModifier);
-    bool isShift = (event->modifiers() & Qt::ShiftModifier);
-    if (event->matches(QKeySequence::Copy) || (isCtrl && event->key() == Qt::Key_C)) {
+    if (handleKey(event)) event->accept();
+    else QWidget::keyPressEvent(event);
+}
+
+bool FileViewWidget::handleKey(QKeyEvent *ke) {
+    bool isCtrl = (ke->modifiers() & Qt::ControlModifier);
+    if (ke->matches(QKeySequence::Copy) || (isCtrl && ke->key() == Qt::Key_C)) {
         onCopyAction();
-        event->accept();
-        return;
-    } else if (event->matches(QKeySequence::Cut) || (isCtrl && event->key() == Qt::Key_X)) {
+        return true;
+    } else if (ke->matches(QKeySequence::Cut) || (isCtrl && ke->key() == Qt::Key_X)) {
         onCutAction();
-        event->accept();
-        return;
-    } else if (event->matches(QKeySequence::Paste) || (isCtrl && event->key() == Qt::Key_V)) {
+        return true;
+    } else if (ke->matches(QKeySequence::Paste) || (isCtrl && ke->key() == Qt::Key_V)) {
         onPasteAction();
-        event->accept();
-        return;
-    } else if (event->matches(QKeySequence::SelectAll) || (isCtrl && event->key() == Qt::Key_A)) {
+        return true;
+    } else if (ke->matches(QKeySequence::SelectAll) || (isCtrl && ke->key() == Qt::Key_A)) {
         selectAll();
-        event->accept();
-        return;
-    } else if (event->key() == Qt::Key_Delete) {
-        if (isShift) onDeletePermanentlyAction();
+        return true;
+    } else if (ke->key() == Qt::Key_Delete) {
+        if (ke->modifiers() & Qt::ShiftModifier) onDeletePermanentlyAction();
         else onTrashAction();
-        event->accept();
-        return;
-    } else if (event->key() == Qt::Key_F2) {
-        if (isShift) onBatchRenameAction();
+        return true;
+    } else if (ke->key() == Qt::Key_F2) {
+        if (ke->modifiers() & Qt::ShiftModifier) onBatchRenameAction();
         else onRenameAction();
-        event->accept();
-        return;
-    } else if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
-        QStringList selected = selectedPaths();
-        if (!selected.isEmpty()) {
-            emit openPathRequested(selected.first());
-        }
-        event->accept();
-        return;
-    } else if (event->key() == Qt::Key_Escape) {
-        if (QAbstractItemView *v = currentActiveView()) v->clearSelection();
-        event->accept();
-        return;
-    } else if (event->key() == Qt::Key_Backspace) {
+        return true;
+    } else if (ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter) {
+        openSelected();
+        return true;
+    } else if (!m_pickerMode && ke->key() == Qt::Key_Space) {
+        emit previewRequested();
+        return true;
+    } else if (ke->key() == Qt::Key_Escape) {
+        QAbstractItemView *v = currentActiveView();
+        if (!v || !v->selectionModel() || !v->selectionModel()->hasSelection()) return false;   // nothing to clear: let a dialog close
+        v->clearSelection();
+        return true;
+    } else if (ke->key() == Qt::Key_Backspace) {
         QDir dir(m_sourceModel->currentDirectory());
         if (dir.path().startsWith('/') && dir.cdUp()) emit openPathRequested(dir.absolutePath());
-        event->accept();
-        return;
-    } else if (event->key() == Qt::Key_Space) {
-        emit previewRequested();
-        event->accept();
-        return;
-    } else if (!isCtrl && !(event->modifiers() & Qt::AltModifier)) {
-        if (event->key() == Qt::Key_J) {
+        return true;
+    } else if (!m_pickerMode && !isCtrl && !(ke->modifiers() & Qt::AltModifier)) {
+        if (ke->key() == Qt::Key_J) {
             QAbstractItemView *v = currentActiveView();
             if (v && v->model()) {
                 QModelIndex cur = v->currentIndex();
@@ -2146,9 +2129,8 @@ void FileViewWidget::keyPressEvent(QKeyEvent *event) {
                     v->scrollTo(nextIdx);
                 }
             }
-            event->accept();
-            return;
-        } else if (event->key() == Qt::Key_K) {
+            return true;
+        } else if (ke->key() == Qt::Key_K) {
             QAbstractItemView *v = currentActiveView();
             if (v && v->model()) {
                 QModelIndex cur = v->currentIndex();
@@ -2160,28 +2142,24 @@ void FileViewWidget::keyPressEvent(QKeyEvent *event) {
                     v->scrollTo(prevIdx);
                 }
             }
-            event->accept();
-            return;
-        } else if (event->key() == Qt::Key_H) {
+            return true;
+        } else if (ke->key() == Qt::Key_H) {
             QDir dir(m_sourceModel->currentDirectory());
-            if (dir.path().startsWith('/') && dir.cdUp()) emit openPathRequested(dir.absolutePath());
-            event->accept();
-            return;
-        } else if (event->key() == Qt::Key_L) {
+            if (dir.path().startsWith('/') && dir.cdUp()) emit openPathRequested(dir.absolutePath()); // virtual locations have no parent
+            return true;
+        } else if (ke->key() == Qt::Key_L) {
             QStringList selected = selectedPaths();
             if (!selected.isEmpty()) {
                 emit openPathRequested(selected.first());
             }
-            event->accept();
-            return;
-        } else if (event->key() == Qt::Key_Slash) {
+            return true;
+        } else if (ke->key() == Qt::Key_Slash) {
             emit searchRequested();
-            event->accept();
-            return;
-        } else if (event->key() == Qt::Key_G) {
+            return true;
+        } else if (ke->key() == Qt::Key_G) {
             QAbstractItemView *v = currentActiveView();
             if (v && v->model() && v->model()->rowCount() > 0) {
-                int targetRow = isShift ? (v->model()->rowCount() - 1) : 0;
+                int targetRow = (ke->modifiers() & Qt::ShiftModifier) ? (v->model()->rowCount() - 1) : 0;
                 QModelIndex idx = v->model()->index(targetRow, 0);
                 if (idx.isValid()) {
                     v->setCurrentIndex(idx);
@@ -2189,13 +2167,11 @@ void FileViewWidget::keyPressEvent(QKeyEvent *event) {
                     v->scrollTo(idx);
                 }
             }
-            event->accept();
-            return;
-        } else if (event->key() == Qt::Key_Period) {
+            return true;
+        } else if (ke->key() == Qt::Key_Period) {
             AppSettings::instance().setShowHiddenFiles(!m_sourceModel->showHidden());
-            event->accept();
-            return;
+            return true;
         }
     }
-    QWidget::keyPressEvent(event);
+    return false;
 }

@@ -196,14 +196,16 @@ uint PortalFileChooserAdaptor::OpenFile(const QDBusObjectPath &handle,
     if (!title.isEmpty()) {
         dlg.setWindowTitle(title + " — BitFM");
     }
-    if (!isDirectory) applyCallerOptions(dlg, parentWindow, options);   // folder picking has no file filters
+    QVariantMap callerOptions = options;
+    if (isDirectory) callerOptions.remove("filters");   // folder picking has no file filters
+    applyCallerOptions(dlg, parentWindow, callerOptions);
 
     if (dlg.exec() == QDialog::Accepted) {
         QStringList chosen = dlg.selectedPaths();
         if (!chosen.isEmpty()) {
             QStringList uris;
             for (const QString &p : chosen) {
-                uris.append(QUrl::fromLocalFile(p).toString());
+                uris.append(QUrl::fromLocalFile(p).toString(QUrl::FullyEncoded));
             }
             results["uris"] = uris;
             return 0; // Success
@@ -236,7 +238,7 @@ uint PortalFileChooserAdaptor::SaveFile(const QDBusObjectPath &handle,
     if (dlg.exec() == QDialog::Accepted) {
         QString chosen = dlg.selectedPath();
         if (!chosen.isEmpty()) {
-            results["uris"] = QStringList{ QUrl::fromLocalFile(chosen).toString() };
+            results["uris"] = QStringList{ QUrl::fromLocalFile(chosen).toString(QUrl::FullyEncoded) };
             return 0; // Success
         }
     }
@@ -276,7 +278,7 @@ uint PortalFileChooserAdaptor::SaveFiles(const QDBusObjectPath &handle,
         if (name.endsWith('\0')) name.chop(1);
         QString fn = QFileInfo(QString::fromUtf8(name)).fileName();
         if (fn.isEmpty() || fn == "." || fn == "..") continue;
-        uris << QUrl::fromLocalFile(QDir(dir).filePath(fn)).toString();
+        uris << QUrl::fromLocalFile(QDir(dir).filePath(fn)).toString(QUrl::FullyEncoded);
     }
     results["uris"] = uris;
     return 0;

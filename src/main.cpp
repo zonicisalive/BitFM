@@ -126,7 +126,8 @@ int main(int argc, char *argv[]) {
             if (iface.isValid()) {
                 QStringList uris;
                 if (parser.isSet(selectOption)) {
-                    for (const QString &p : positional) uris.append(QUrl::fromLocalFile(p).toString());
+                    for (const QString &p : positional)   // the running instance has its own working directory
+                        uris.append(QUrl::fromLocalFile(QFileInfo(p.startsWith("file://") ? QUrl(p).toLocalFile() : p).absoluteFilePath()).toString());
                     iface.call("ShowItems", uris, QString());
                     return 0;
                 } else if (!positional.isEmpty()) {

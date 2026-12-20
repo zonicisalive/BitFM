@@ -24,6 +24,7 @@ signals:
     void searchChanged(const QString &query, bool isRegex);
     void searchSubmitted(const QString &text);   // Enter: the text may be a path to jump to
     void searchClosed();
+    void locationTyped(const QString &text);   // the text turned out to be a path
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;

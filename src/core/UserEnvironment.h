@@ -2,7 +2,9 @@
 
 #include <QString>
 #include <QDir>
+#include <QFileInfo>
 #include <QStandardPaths>
+#include <QUrl>
 #include <unistd.h>
 #include <pwd.h>
 
@@ -81,6 +83,44 @@ namespace UserEnvironment {
         if (QDir(stdLoc).exists() && !stdLoc.startsWith("/root/")) return stdLoc;
 
         return target;
+    }
+
+    // Text typed into a location or search field that is meant as a place, not a name:
+    // absolute, home-relative, explicitly relative, or a file:// URL. A lone "." does not count,
+    // or a search for ".bashrc" would be taken over at its first character.
+    inline bool looksLikePath(const QString &text) {
+        const QString t = text.trimmed();
+        return t.startsWith('/') || t.startsWith('~') || t.startsWith("file://")
+            || t.startsWith("./") || t.startsWith("../");
+    }
+
+    // Resolves typed text to a clean absolute path: file:// URLs, "~", "~/x", "~user/x", and
+    // paths relative to baseDir. Existence is left to the caller.
+    inline QString resolveTypedPath(const QString &text, const QString &baseDir) {
+        QString p = text.trimmed();
+        if (p.isEmpty()) return QString();
+        if (p.startsWith("file://")) p = QUrl(p).toLocalFile();
+        if (p.startsWith('~')) {
+            const int slash = p.indexOf('/');
+            const QString user = p.mid(1, slash < 0 ? -1 : slash - 1);
+            QString home = realUserHome();
+            if (!user.isEmpty()) {
+                struct passwd *pw = getpwnam(user.toUtf8().constData());
+                if (!pw || !pw->pw_dir) return QDir::cleanPath(QDir(baseDir).absoluteFilePath(p));   // a file that merely starts with "~"
+                home = QString::fromUtf8(pw->pw_dir);
+            }
+            p = slash < 0 ? home : home + p.mid(slash);
+        } else if (!p.startsWith('/')) {
+            p = QDir(baseDir).absoluteFilePath(p);
+        }
+        return QDir::cleanPath(p);
+    }
+
+    // The folder itself, or the closest parent that still exists.
+    inline QString nearestExistingDir(const QString &path) {
+        QString p = QDir::cleanPath(path);
+        while (p != "/" && !QFileInfo(p).isDir()) p = QFileInfo(p).absolutePath();
+        return p;
     }
 
     inline QString userTrashPath() {

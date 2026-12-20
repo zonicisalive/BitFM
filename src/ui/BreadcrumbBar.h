@@ -23,6 +23,8 @@ public:
     QString currentPath() const;
 
     void activateEditMode();
+    // Opens the editor holding text the user already started typing elsewhere (search, "/" or "~").
+    void editPath(const QString &text);
     void activateBreadcrumbMode();
     void setErrorStyle(bool isError);
 

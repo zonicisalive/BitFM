@@ -138,6 +138,16 @@ if (TARGET Qt6::WaylandClient)
     target_link_libraries(bitfm PRIVATE Qt6::WaylandClient)
 endif()
 
+# GUI regression test, built only on request: cmake --build build --target picker_test && build/picker_test
+find_package(Qt6Test QUIET)
+if (TARGET Qt6::Test)
+    add_executable(picker_test EXCLUDE_FROM_ALL tests/picker_test.cpp ${CORE_SOURCES} ${UI_SOURCES} ${RESOURCES})
+    target_link_libraries(picker_test PRIVATE Qt6::Widgets Qt6::Concurrent Qt6::DBus Qt6::Svg Qt6::Test)
+    if (TARGET Qt6::WaylandClient)
+        target_link_libraries(picker_test PRIVATE Qt6::WaylandClient)
+    endif()
+endif()
+
 # Installation targets
 install(TARGETS bitfm DESTINATION bin)
 install(FILES bitfm.desktop DESTINATION share/applications)

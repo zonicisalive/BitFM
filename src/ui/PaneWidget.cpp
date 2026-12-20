@@ -1,4 +1,5 @@
 #include "PaneWidget.h"
+#include "UserEnvironment.h"
 #include "ThemeManager.h"
 #include "AppSettings.h"
 #include <QVBoxLayout>
@@ -99,7 +100,7 @@ PaneWidget::PaneWidget(const QString &initialPath, bool primary, QWidget *parent
     : QWidget(parent), m_primary(primary)
 {
     setupUi();
-    QString startPath = initialPath.isEmpty() ? QDir::homePath() : initialPath;
+    QString startPath = initialPath.isEmpty() ? UserEnvironment::realUserHome() : initialPath;
     addNewTab(startPath);
 }
 
@@ -134,7 +135,10 @@ void PaneWidget::setupUi() {
         if (auto *t = currentTab()) t->applySearch(q, rx);
     });
     connect(m_header->searchBar(), &SearchBarWidget::searchSubmitted, this, [this](const QString &text) {
-        if (DirectoryViewTab *t = currentTab(); t && t->revealPath(text)) setSearchVisible(false);
+        DirectoryViewTab *t = currentTab();
+        if (!t) return;
+        if (t->revealPath(text)) setSearchVisible(false);
+        else t->fileView()->focusFirst();   // Enter moves on to the results
     });
     connect(m_header->searchBar(), &SearchBarWidget::searchClosed, this, [this]() { setSearchVisible(false); });
 
@@ -282,12 +286,12 @@ void PaneWidget::paintEvent(QPaintEvent *) {
 
 QString PaneWidget::currentPath() const {
     DirectoryViewTab *tab = currentTab();
-    return tab ? tab->currentPath() : QDir::homePath();
+    return tab ? tab->currentPath() : UserEnvironment::realUserHome();
 }
 
 DirectoryViewTab* PaneWidget::addNewTab(const QString &path) {
     QString target = path.isEmpty()
-        ? (currentTab() ? currentTab()->currentPath() : QDir::homePath())
+        ? (currentTab() ? currentTab()->currentPath() : UserEnvironment::realUserHome())
         : path;
 
     DirectoryViewTab *tab = new DirectoryViewTab(target, m_tabWidget);
@@ -393,8 +397,8 @@ void PaneWidget::syncHeaderToTab(DirectoryViewTab *tab) {
 void PaneWidget::onTabCloseRequested(int index) {
     if (m_tabWidget->count() <= 1) {
         DirectoryViewTab *tab = currentTab();
-        if (tab && tab->currentPath() != QDir::homePath())
-            tab->navigateTo(QDir::homePath());
+        if (tab && tab->currentPath() != UserEnvironment::realUserHome())
+            tab->navigateTo(UserEnvironment::realUserHome());
         return;
     }
     QWidget *w = m_tabWidget->widget(index);

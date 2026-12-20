@@ -3,6 +3,7 @@
 #include "CardDialog.h"
 #include "HeaderBar.h"
 #include "ThemeManager.h"
+#include "AppSettings.h"
 #include "UserEnvironment.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -13,12 +14,17 @@
 #include <QInputDialog>
 #include <QShortcut>
 #include <QKeySequence>
+#include <QToolTip>
+#include <QSettings>
+#include <QRegularExpression>
 
 FilePickerDialog::FilePickerDialog(PickerMode mode, const QString &initialPath,
                                    const QString &defaultName, QWidget *parent)
     : QDialog(parent), m_mode(mode), m_defaultName(defaultName)
 {
-    m_initialPath = initialPath.isEmpty() ? UserEnvironment::realUserHome() : initialPath;
+    // Without a folder from the caller, reopen where the last file was picked.
+    m_initialPath = initialPath.isEmpty() ? QSettings().value("picker/lastFolder").toString() : QFileInfo(initialPath).absoluteFilePath();
+    if (m_initialPath.isEmpty()) m_initialPath = UserEnvironment::realUserHome();
     if (QFileInfo(m_initialPath).isFile()) {
         if (m_defaultName.isEmpty()) m_defaultName = QFileInfo(m_initialPath).fileName();
         m_initialPath = QFileInfo(m_initialPath).absolutePath();
@@ -40,22 +46,25 @@ FilePickerDialog::FilePickerDialog(PickerMode mode, const QString &initialPath,
     }
 
     m_fileModel = new FileSystemModel(this);
+    m_fileModel->setShowHidden(AppSettings::instance().showHiddenFiles());
     m_proxyModel = new FileFilterProxyModel(this);
     m_proxyModel->setSourceModel(m_fileModel);
-    m_proxyModel->setKeepFoldersVisible(true);
     if (m_mode == PickerMode::ChooseFolder) {
         m_proxyModel->setDirectoriesOnly(true);
     }
 
     setupUi();
-    navigateTo(m_initialPath, false);
+    if (!navigateTo(UserEnvironment::nearestExistingDir(m_initialPath), false))
+        navigateTo(UserEnvironment::realUserHome(), false);
 
     if (m_fileNameEdit) {
         if (m_mode == PickerMode::ChooseFolder) {
             m_fileNameEdit->clear();
         } else {
             m_fileNameEdit->setFocus();
-            m_fileNameEdit->selectAll();
+            // Typing replaces the name and keeps the extension
+            const int dot = m_defaultName.lastIndexOf('.');
+            m_fileNameEdit->setSelection(0, dot > 0 ? dot : m_defaultName.size());
         }
     }
 }
@@ -84,29 +93,47 @@ void FilePickerDialog::setupUi() {
     connect(m_actNewFolder, &QAction::triggered, this, &FilePickerDialog::createNewFolder);
     m_actToggleHidden = new QAction(QIcon::fromTheme("view-hidden"), tr("Show Hidden Files (Ctrl+H)"), this);
     m_actToggleHidden->setCheckable(true);
+    m_actToggleHidden->setChecked(m_fileModel->showHidden());
+    connect(&AppSettings::instance(), &AppSettings::showHiddenFilesChanged, this, [this](bool on) {
+        m_fileModel->setShowHidden(on);
+        m_actToggleHidden->setChecked(on);
+    });
     connect(m_actToggleHidden, &QAction::triggered, this, &FilePickerDialog::toggleHiddenFiles);
     m_actToggleViewMode = new QAction(QIcon::fromTheme("view-list-icons"), tr("Toggle View Mode"), this);
     connect(m_actToggleViewMode, &QAction::triggered, this, &FilePickerDialog::toggleViewMode);
     m_header->setToolActions({ m_actSearch, m_actNewFolder, m_actToggleHidden, m_actToggleViewMode });
 
-    connect(m_breadcrumbBar, &BreadcrumbBar::pathChanged, this, [this](const QString &path) {
-        if (QFileInfo(path).isFile()) {
-            navigateTo(QFileInfo(path).absolutePath());
-            m_fileNameEdit->setText(QFileInfo(path).fileName());
-            m_fileView->selectFile(path);
-        } else {
-            navigateTo(path);
-        }
+    connect(m_breadcrumbBar, &BreadcrumbBar::pathChanged, this, &FilePickerDialog::goToLocation);
+    connect(m_breadcrumbBar, &BreadcrumbBar::pathNavigationError, this, [this](const QString &, const QString &msg) {
+        showLocationError(msg);
+    });
+    connect(m_fileModel, &FileSystemModel::directoryLoadError, this, [this](const QString &path, const QString &msg) {
+        // The open folder was deleted or unmounted: step back to what is left of its path.
+        if (path == m_fileModel->currentDirectory() && path.startsWith('/') && !QFileInfo::exists(path))
+            navigateTo(UserEnvironment::nearestExistingDir(path), false);
+        showLocationError(msg);
     });
 
     connect(m_searchBar, &SearchBarWidget::searchChanged, this, &FilePickerDialog::onSearchChanged);
     connect(m_proxyModel, &FileFilterProxyModel::filterChanged, this, &FilePickerDialog::onFilterChanged);
-    connect(m_searchBar, &SearchBarWidget::searchClosed, this, [this]() {
-        m_fileModel->cancelSearch();
-        m_proxyModel->setSearchPattern(QString());
-        m_header->showSearch(false);
-        if (m_actSearch) m_actSearch->setChecked(false);
+    // Enter in the search field: "sub/dir" style text is a location; otherwise open the only match or move on to the list.
+    connect(m_searchBar, &SearchBarWidget::searchSubmitted, this, [this](const QString &text) {
+        if (text.isEmpty()) return;
+        if (text.contains('/')) {
+            const QString path = UserEnvironment::resolveTypedPath(text, baseDir());
+            if (QFileInfo::exists(path)) { closeSearch(); goToLocation(path); }
+            else showLocationError(tr("The path '%1' does not exist.").arg(text));
+            return;
+        }
+        if (m_proxyModel->rowCount() == 1) {
+            const QString only = m_proxyModel->index(0, 0).data(FileSystemModel::PathRole).toString();
+            closeSearch();
+            goToLocation(only);
+        } else {
+            m_fileView->focusFirst();
+        }
     });
+    connect(m_searchBar, &SearchBarWidget::searchClosed, this, &FilePickerDialog::closeSearch);
     m_searchDebounceTimer.setSingleShot(true);
     connect(&m_searchDebounceTimer, &QTimer::timeout, this, [this]() {
         if (!m_lastSearchPattern.isEmpty() && m_searchBar->isActive()) {
@@ -134,18 +161,15 @@ void FilePickerDialog::setupUi() {
     contentLayout->addWidget(m_header);
 
     m_fileView = new FileViewWidget(m_fileModel, m_proxyModel, contentCard);
+    m_fileView->setPickerMode(true);
     m_fileView->setViewMode(ViewMode::IconGrid);
     connect(m_fileView, &FileViewWidget::openPathRequested, this, [this](const QString &path) {
         QTimer::singleShot(0, this, [this, path]() {
-            if (QFileInfo(path).isDir()) {
+            if (FileSystemModel::isVirtualPath(path) || QFileInfo(path).isDir()) {
                 navigateTo(path);
-            } else {
-                m_fileNameEdit->setText(QFileInfo(path).fileName());
-                m_resultPath = path;
-                m_resultPaths = QStringList{ path };
-                if (m_mode == PickerMode::OpenFile || m_mode == PickerMode::SaveFile) {
-                    onActionAccept();
-                }
+            } else if (m_mode != PickerMode::ChooseFolder) {
+                if (!m_autoPaths.contains(path)) setAutoName({ path });   // Enter on several files keeps them all
+                onActionAccept();
             }
         });
     });
@@ -175,6 +199,7 @@ void FilePickerDialog::setupUi() {
     QLabel *fnLabel = new QLabel((m_mode == PickerMode::ChooseFolder) ? tr("Folder:") : tr("File name:"), bottomBar);
     fnLabel->setStyleSheet(ThemeManager::css("color: " + QString(ThemeManager::TEXT_PRIMARY) + "; font-weight: 500; min-width: 70px;"));
     m_fileNameEdit = new QLineEdit(bottomBar);
+    m_fileNameEdit->setObjectName("FileNameEdit");
     m_fileNameEdit->setText(m_defaultName);
     m_fileNameEdit->setStyleSheet(ThemeManager::css(
         "QLineEdit {"
@@ -250,13 +275,13 @@ void FilePickerDialog::setupUi() {
     m_acceptBtn->setStyleSheet(ThemeManager::css(
         "QPushButton {"
         "  background: " + QString(ThemeManager::ACCENT) + ";"
-        "  color: #000000;"
+        "  color: " + QString(QColor(ThemeManager::ACCENT).lightness() > 140 ? "#101014" : "#ffffff") + ";"
         "  border: none;"
         "  border-radius: 6px;"
         "  padding: 6px 20px;"
         "  font-weight: 600;"
         "}"
-        "QPushButton:hover { background: #00e08b; }"
+        "QPushButton:hover { background: " + QColor(ThemeManager::ACCENT).lighter(112).name() + "; }"
     ));
     connect(m_acceptBtn, &QPushButton::clicked, this, &FilePickerDialog::onActionAccept);
 
@@ -268,7 +293,12 @@ void FilePickerDialog::setupUi() {
 
     // Global Shortcuts within Dialog
     new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_F), this, SLOT(toggleSearch()));
-    new QShortcut(QKeySequence(Qt::Key_Slash), this, SLOT(toggleSearch()));
+    // Like every GTK/KDE chooser: "/" or "~" starts typing a location, Ctrl+L edits the current one.
+    new QShortcut(QKeySequence(Qt::Key_Slash), this, [this]() { editLocation("/"); });
+    new QShortcut(QKeySequence(Qt::Key_AsciiTilde), this, [this]() { editLocation("~/"); });
+    new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_L), this, [this]() { editLocation(QString()); });
+    new QShortcut(QKeySequence(Qt::Key_F5), this, [this]() { m_fileModel->refresh(); });
+    new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_R), this, [this]() { m_fileModel->refresh(); });
     new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_H), this, SLOT(toggleHiddenFiles()));
     new QShortcut(QKeySequence(Qt::ALT | Qt::Key_Left), this, SLOT(navigateBack()));
     new QShortcut(QKeySequence(Qt::ALT | Qt::Key_Right), this, SLOT(navigateForward()));
@@ -281,8 +311,8 @@ void FilePickerDialog::setupUi() {
 }
 
 void FilePickerDialog::updateNavButtons() {
-    if (m_header) m_header->setNavState(!m_backStack.isEmpty(), !m_forwardStack.isEmpty(),
-                                        QDir(m_fileModel->currentDirectory()).absolutePath() != "/");
+    const QString dir = m_fileModel->currentDirectory();
+    if (m_header) m_header->setNavState(!m_backStack.isEmpty(), !m_forwardStack.isEmpty(), dir.startsWith('/') && dir != "/");
 }
 
 void FilePickerDialog::paintEvent(QPaintEvent *) {
@@ -290,42 +320,53 @@ void FilePickerDialog::paintEvent(QPaintEvent *) {
     p.fillRect(rect(), ThemeManager::toColor(ThemeManager::BG_BACKDROP));
 }
 
-void FilePickerDialog::navigateTo(const QString &path, bool recordHistory) {
-    if (path.isEmpty() || !QDir(path).exists()) return;
+bool FilePickerDialog::navigateTo(const QString &path, bool recordHistory) {
+    if (path.isEmpty()) return false;
+    const bool isVirtual = FileSystemModel::isVirtualPath(path);   // Recent and Tags
+    if (!isVirtual && !QFileInfo(path).isDir()) {
+        showLocationError(tr("The folder '%1' does not exist.").arg(path));
+        return false;
+    }
     const QString previous = m_fileModel->currentDirectory();
-    if (!m_fileModel->setDirectory(path)) return; // unreadable: keep breadcrumb/history on the folder still shown
-    if (recordHistory && !previous.isEmpty() && previous != path) {
+    if (!m_fileModel->setDirectory(path)) return false; // unreadable: keep breadcrumb/history on the folder still shown
+    const QString current = m_fileModel->currentDirectory();
+    closeSearch();   // the search belonged to the folder being left
+    if (recordHistory && !previous.isEmpty() && previous != current) {
         m_backStack.push(previous);
         m_forwardStack.clear();
     }
-    m_breadcrumbBar->setPath(path);
-    m_sidebar->highlightPath(path);
+    m_breadcrumbBar->setPath(current);
+    m_sidebar->highlightPath(current);
     updateNavButtons();
 
     if (m_mode == PickerMode::ChooseFolder) {
-        QFileInfo fi(path);
-        QString fn = fi.fileName().isEmpty() ? path : fi.fileName();
-        m_fileNameEdit->setText(fn);
-        m_resultPath = path;
-        m_resultPaths = QStringList{ path };
+        setAutoName(isVirtual ? QStringList() : QStringList{ current });
+    } else if (previous != current) {
+        // A name taken from a file in the old folder means nothing here; one being saved stays.
+        if (m_mode == PickerMode::OpenFile && nameIsAuto()) setAutoName({});
+        m_autoName.clear();
+        m_autoPaths.clear();
     }
+    return true;
 }
 
 void FilePickerDialog::navigateBack() {
     if (m_backStack.isEmpty()) return;
-    m_forwardStack.push(m_fileModel->currentDirectory());
-    navigateTo(m_backStack.pop(), false);
+    const QString from = m_fileModel->currentDirectory();
+    if (navigateTo(m_backStack.pop(), false)) m_forwardStack.push(from);
+    updateNavButtons();   // a vanished folder is dropped from history
 }
 
 void FilePickerDialog::navigateForward() {
     if (m_forwardStack.isEmpty()) return;
-    m_backStack.push(m_fileModel->currentDirectory());
-    navigateTo(m_forwardStack.pop(), false);
+    const QString from = m_fileModel->currentDirectory();
+    if (navigateTo(m_forwardStack.pop(), false)) m_backStack.push(from);
+    updateNavButtons();
 }
 
 void FilePickerDialog::navigateUp() {
     QDir dir(m_fileModel->currentDirectory());
-    if (dir.cdUp()) navigateTo(dir.absolutePath());
+    if (dir.path().startsWith('/') && dir.cdUp()) navigateTo(dir.absolutePath());
 }
 
 void FilePickerDialog::navigateHome() {
@@ -335,19 +376,72 @@ void FilePickerDialog::navigateHome() {
 void FilePickerDialog::toggleSearch() {
     if (!m_searchBar || !m_header) return;
     if (m_header->isSearchShown()) {
-        m_searchBar->deactivate();
-        m_fileModel->cancelSearch();
-        m_proxyModel->setSearchPattern(QString());
-        m_header->showSearch(false);
-        if (m_actSearch) m_actSearch->setChecked(false);
+        closeSearch();
     } else {
         m_header->showSearch(true);
         if (m_actSearch) m_actSearch->setChecked(true);
     }
 }
 
+void FilePickerDialog::closeSearch() {
+    m_searchDebounceTimer.stop();
+    m_fileModel->cancelSearch();
+    m_proxyModel->setSearchPattern(QString());
+    if (m_header->isSearchShown()) m_header->showSearch(false);
+    if (m_actSearch) m_actSearch->setChecked(false);
+}
+
+void FilePickerDialog::editLocation(const QString &prefix) {
+    closeSearch();
+    if (prefix.isEmpty()) m_breadcrumbBar->activateEditMode();
+    else m_breadcrumbBar->editPath(prefix);
+}
+
+// A typed or pasted location: folders open, files open their folder with the file selected.
+void FilePickerDialog::goToLocation(const QString &path) {
+    const QFileInfo fi(path);
+    if (!fi.isFile()) { navigateTo(path); return; }
+    navigateTo(fi.absolutePath());
+    m_fileView->selectFile(fi.absoluteFilePath());
+    if (m_mode != PickerMode::ChooseFolder) setAutoName({ fi.absoluteFilePath() });
+}
+
+void FilePickerDialog::showLocationError(const QString &message) {
+    QToolTip::showText(m_header->mapToGlobal(QPoint(m_header->width() / 3, m_header->height())), message, m_header);
+}
+
+// Fills the name field on the user's behalf and remembers what it stands for, so accepting can tell
+// a name the user typed from one that merely mirrors the selection.
+void FilePickerDialog::setAutoName(const QStringList &paths) {
+    QStringList names;
+    for (const QString &p : paths) {
+        const QString name = QFileInfo(p).fileName();
+        names << (name.isEmpty() ? p : name);
+    }
+    m_autoPaths = paths;
+    m_autoName = names.size() > 1 ? "\"" + names.join("\" \"") + "\"" : names.join(QString());
+    m_fileNameEdit->setText(m_autoName);
+}
+
+bool FilePickerDialog::nameIsAuto() const {
+    return !m_autoPaths.isEmpty() && m_fileNameEdit->text().trimmed() == m_autoName.trimmed();
+}
+
+// Where a relative name in the name field points; Recent and Tags are not folders.
+QString FilePickerDialog::baseDir() const {
+    const QString dir = m_fileModel->currentDirectory();
+    return dir.startsWith('/') ? dir : UserEnvironment::realUserHome();
+}
+
+void FilePickerDialog::finish(const QStringList &paths) {
+    m_resultPaths = paths;
+    const QFileInfo first(paths.first());
+    QSettings().setValue("picker/lastFolder", m_mode == PickerMode::ChooseFolder ? first.absoluteFilePath() : first.absolutePath());
+    accept();
+}
+
 void FilePickerDialog::toggleHiddenFiles() {
-    m_fileModel->setShowHidden(!m_fileModel->showHidden());
+    AppSettings::instance().setShowHiddenFiles(!m_fileModel->showHidden());
 }
 
 void FilePickerDialog::toggleViewMode() {
@@ -362,6 +456,7 @@ void FilePickerDialog::toggleViewMode() {
 }
 
 void FilePickerDialog::createNewFolder() {
+    if (!m_fileModel->currentDirectory().startsWith('/')) return;
     bool ok = false;
     QString name = QInputDialog::getText(this, tr("New Folder"), tr("Folder name:"), QLineEdit::Normal, tr("New Folder"), &ok);
     if (ok && !name.trimmed().isEmpty()) {
@@ -376,63 +471,17 @@ void FilePickerDialog::createNewFolder() {
     }
 }
 
-void FilePickerDialog::onNavigateRequested(const QString &path) {
-    navigateTo(path);
-}
-
 void FilePickerDialog::onFileSelectionChanged(const QStringList &selectedPaths) {
-    if (selectedPaths.isEmpty()) {
-        if (m_mode == PickerMode::ChooseFolder) {
-            QString currentDir = m_fileModel->currentDirectory();
-            QFileInfo fi(currentDir);
-            QString fn = fi.fileName().isEmpty() ? currentDir : fi.fileName();
-            m_fileNameEdit->setText(fn);
-            m_resultPath = currentDir;
-            m_resultPaths = QStringList{ currentDir };
-        }
-        if (m_sidebar) m_sidebar->highlightPath(m_fileModel->currentDirectory());
-        return;
-    }
+    const QString currentDir = m_fileModel->currentDirectory();
+    m_sidebar->highlightPath(selectedPaths.isEmpty() ? currentDir : selectedPaths.first());
 
-    if (m_mode == PickerMode::ChooseFolder) {
-        QFileInfo fi(selectedPaths.first());
-        if (fi.isDir()) {
-            m_fileNameEdit->setText(fi.fileName());
-            m_resultPath = fi.absoluteFilePath();
-            m_resultPaths = QStringList{ fi.absoluteFilePath() };
-        } else {
-            QString currentDir = m_fileModel->currentDirectory();
-            QFileInfo curFi(currentDir);
-            m_fileNameEdit->setText(curFi.fileName().isEmpty() ? currentDir : curFi.fileName());
-            m_resultPath = currentDir;
-            m_resultPaths = QStringList{ currentDir };
-        }
-    } else {
-        if (selectedPaths.size() == 1) {
-            QFileInfo fi(selectedPaths.first());
-            if (!fi.isDir()) {
-                m_fileNameEdit->setText(fi.fileName());
-                m_resultPath = fi.absoluteFilePath();
-                m_resultPaths = QStringList{ fi.absoluteFilePath() };
-            }
-        } else {
-            QStringList quotedNames;
-            QStringList paths;
-            for (const QString &p : selectedPaths) {
-                QFileInfo fi(p);
-                if (!fi.isDir()) {
-                    quotedNames.append(QString("\"%1\"").arg(fi.fileName()));
-                    paths.append(fi.absoluteFilePath());
-                }
-            }
-            m_fileNameEdit->setText(quotedNames.join(" "));
-            m_resultPaths = paths;
-            if (!paths.isEmpty()) m_resultPath = paths.first();
-        }
+    QStringList wanted;   // what this dialog can return out of the selection
+    for (const QString &p : selectedPaths) {
+        if (!FileSystemModel::isVirtualPath(p) && QFileInfo(p).isDir() == (m_mode == PickerMode::ChooseFolder)) wanted << QFileInfo(p).absoluteFilePath();
     }
-    if (m_sidebar && !selectedPaths.isEmpty()) {
-        m_sidebar->highlightPath(selectedPaths.first());
-    }
+    if (!wanted.isEmpty()) setAutoName(wanted);
+    else if (m_mode == PickerMode::ChooseFolder) setAutoName(currentDir.startsWith('/') ? QStringList{ currentDir } : QStringList());
+    else if (m_mode == PickerMode::OpenFile && !selectedPaths.isEmpty() && nameIsAuto()) setAutoName({});   // moved on to a folder
 }
 
 void FilePickerDialog::onSearchChanged(const QString &pattern, bool isRegex) {
@@ -461,7 +510,7 @@ void FilePickerDialog::onDirectoryLoaded(const QString &, int itemCount) {
     if (m_searchBar && m_searchBar->isActive()) {
         if (m_fileModel->isSearching()) {
             m_proxyModel->setSearchPattern(QString());
-            m_searchBar->updateMatchCount(itemCount, itemCount);
+            m_searchBar->updateMatchCount(m_proxyModel->matchCount(), m_proxyModel->matchCount());   // hits the type filter lets through
         } else {
             m_searchBar->updateMatchCount(m_proxyModel->matchCount(), itemCount);
         }
@@ -469,155 +518,101 @@ void FilePickerDialog::onDirectoryLoaded(const QString &, int itemCount) {
 }
 
 void FilePickerDialog::onActionAccept() {
-    QString currentDir = m_fileModel->currentDirectory();
-    QString inputName = m_fileNameEdit->text().trimmed();
+    if (!isVisible()) return;   // already answered
+    const QString text = m_fileNameEdit->text().trimmed();
+    const bool inRealFolder = m_fileModel->currentDirectory().startsWith('/');
+
+    // The name mirrors the selection: return exactly those items, wherever a search found them.
+    if (nameIsAuto() && m_mode != PickerMode::SaveFile) {
+        finish(m_multiple ? m_autoPaths : QStringList{ m_autoPaths.first() });
+        return;
+    }
 
     if (m_mode == PickerMode::ChooseFolder) {
-        QStringList selected = m_fileView->selectedPaths();
-
-        // 1. If an explicit subfolder is selected in the view:
-        if (!selected.isEmpty()) {
-            QFileInfo fi(selected.first());
-            if (fi.isDir()) {
-                m_resultPath = fi.absoluteFilePath();
-                m_resultPaths = QStringList{ m_resultPath };
-                accept();
-                return;
-            }
-        }
-
-        // 2. If user typed a subfolder or path in the input box:
-        if (!inputName.isEmpty()) {
-            if (inputName == QFileInfo(currentDir).fileName() || inputName == currentDir) {
-                m_resultPath = currentDir;
-                m_resultPaths = QStringList{ currentDir };
-                accept();
-                return;
-            }
-            QString fullPath = QDir(currentDir).filePath(inputName);
-            if (QDir(fullPath).exists()) {
-                m_resultPath = fullPath;
-                m_resultPaths = QStringList{ m_resultPath };
-                accept();
-                return;
-            } else if (QDir(inputName).exists()) {
-                m_resultPath = inputName;
-                m_resultPaths = QStringList{ m_resultPath };
-                accept();
-                return;
-            }
-        }
-
-        // 3. When nothing is selected (or matching current dir): select current/sidebar folder
-        m_resultPath = currentDir;
-        m_resultPaths = QStringList{ m_resultPath };
-        accept();
-        return;
-    }
-
-    // For OpenFile mode:
-    // 1. Check if multiple files are selected in the view
-    QStringList viewSelected = m_fileView->selectedPaths();
-    QStringList validSelectedFiles;
-    for (const QString &p : viewSelected) {
-        QFileInfo fi(p);
-        if (fi.exists() && !fi.isDir()) {
-            validSelectedFiles.append(fi.absoluteFilePath());
-        }
-    }
-
-    if (m_mode == PickerMode::OpenFile && validSelectedFiles.size() > 1) {
-        if (!m_multiple) validSelectedFiles = { validSelectedFiles.first() };
-        m_resultPaths = validSelectedFiles;
-        m_resultPath = validSelectedFiles.first();
-        accept();
-        return;
-    }
-
-    // 2. Check if user typed multiple quoted file names in input, e.g. "a.txt" "b.txt"
-    if (m_mode == PickerMode::OpenFile && !inputName.isEmpty()) {
-        QStringList parsedPaths;
-        static const QRegularExpression quoteRegex("\"([^\"]+)\"|([^\\s\"]+)");
-        auto matchIterator = quoteRegex.globalMatch(inputName);
-        while (matchIterator.hasNext()) {
-            auto match = matchIterator.next();
-            QString token = match.captured(1).isEmpty() ? match.captured(2) : match.captured(1);
-            token = token.trimmed();
-            if (!token.isEmpty()) {
-                QString p = token;
-                if (p.startsWith("~")) p.replace(0, 1, UserEnvironment::realUserHome());
-                p = QDir::isAbsolutePath(p) ? p : QDir(currentDir).filePath(p);
-                p = QDir::cleanPath(p);
-                if (QFileInfo::exists(p) && !QFileInfo(p).isDir()) {
-                    parsedPaths.append(p);
-                }
-            }
-        }
-        if (parsedPaths.size() > 1 && m_multiple) {
-            m_resultPaths = parsedPaths;
-            m_resultPath = parsedPaths.first();
-            accept();
+        if (text.isEmpty() && !inRealFolder) {
+            QMessageBox::warning(this, tr("No Folder Selected"), tr("Please select or enter a folder."));
             return;
         }
-    }
-
-    // 3. Single selection from view when input matches or is empty (save mode must still confirm overwrite below)
-    if (m_mode == PickerMode::OpenFile && validSelectedFiles.size() == 1 && (inputName.isEmpty() || inputName == QFileInfo(validSelectedFiles.first()).fileName())) {
-        m_resultPath = validSelectedFiles.first();
-        m_resultPaths = validSelectedFiles;
-        accept();
+        const QString path = text.isEmpty() ? m_fileModel->currentDirectory() : UserEnvironment::resolveTypedPath(text, baseDir());
+        if (!QFileInfo(path).isDir()) {
+            QMessageBox::warning(this, tr("Folder Not Found"), tr("The folder does not exist: %1").arg(path));
+            return;
+        }
+        finish({ path });
         return;
     }
 
-    if (inputName.isEmpty()) {
-        if (m_mode == PickerMode::SaveFile) {
-            inputName = "Untitled";
-            m_fileNameEdit->setText(inputName);
-        } else {
-            QMessageBox::warning(this, tr("No File Selected"), tr("Please select or enter a file name."));
+    if (m_mode == PickerMode::OpenFile) {
+        if (text.isEmpty()) {
+            const QStringList selected = m_fileView->selectedPaths();
+            if (selected.size() == 1) navigateTo(selected.first());   // Open on a folder goes into it
+            else QMessageBox::warning(this, tr("No File Selected"), tr("Please select or enter a file name."));
             return;
         }
-    }
+        // Several names are written as "a.txt" "b.txt"; a single one needs no quotes.
+        QStringList names;
+        static const QRegularExpression quoted("\"([^\"]+)\"");
+        const QString whole = UserEnvironment::resolveTypedPath(text, baseDir());
+        if (!QFileInfo::exists(whole))
+            for (auto it = quoted.globalMatch(text); it.hasNext();) names << it.next().captured(1);
+        if (names.isEmpty()) names << text;
 
-    QString expanded = inputName;
-    if (expanded.startsWith("~")) {
-        expanded.replace(0, 1, UserEnvironment::realUserHome());
-    }
-    QString fullPath = QDir::isAbsolutePath(expanded) ? expanded : QDir(currentDir).filePath(inputName);
-    fullPath = QDir::cleanPath(fullPath);
-    if (QFileInfo(fullPath).isDir()) {
-        navigateTo(fullPath);
-        m_fileNameEdit->clear();
+        QStringList paths;
+        for (const QString &name : names) {
+            const QString path = UserEnvironment::resolveTypedPath(name, baseDir());
+            if (QFileInfo(path).isDir() && names.size() == 1) {
+                if (navigateTo(path)) m_fileNameEdit->clear();
+                return;
+            }
+            if (!QFileInfo::exists(path) || QFileInfo(path).isDir()) {
+                QMessageBox::warning(this, tr("File Not Found"), tr("The file does not exist: %1").arg(path));
+                return;
+            }
+            paths << path;
+        }
+        finish(m_multiple ? paths : QStringList{ paths.first() });
         return;
     }
 
-    if (m_mode == PickerMode::SaveFile) {
-        if (QFileInfo::exists(fullPath)) {
-            auto res = QMessageBox::question(this, tr("Confirm Overwrite"),
-                tr("A file named \"%1\" already exists in this folder.\nDo you want to replace it?").arg(inputName),
-                QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-            if (res != QMessageBox::Yes) return;
-        }
-    } else if (m_mode == PickerMode::OpenFile) {
-        if (!QFileInfo::exists(fullPath)) {
-            QMessageBox::warning(this, tr("File Not Found"), tr("The file does not exist: %1").arg(fullPath));
-            return;
-        }
+    // Save
+    if (text.isEmpty()) {
+        QMessageBox::warning(this, tr("No File Name"), tr("Please enter a file name."));
+        return;
     }
-
-    m_resultPath = fullPath;
-    m_resultPaths = QStringList{ fullPath };
-    accept();
+    if (!nameIsAuto() && !inRealFolder && !UserEnvironment::looksLikePath(text)) {
+        QMessageBox::warning(this, tr("No Folder Selected"), tr("Please choose a folder to save in."));
+        return;
+    }
+    const QString path = nameIsAuto() ? m_autoPaths.first() : UserEnvironment::resolveTypedPath(text, baseDir());
+    const QFileInfo target(path);
+    if (target.isDir()) {
+        if (navigateTo(path)) m_fileNameEdit->setText(m_defaultName);
+        return;
+    }
+    const QFileInfo folder(target.absolutePath());
+    if (!folder.isDir() || text.endsWith('/')) {
+        QMessageBox::warning(this, tr("Folder Not Found"), tr("The folder does not exist: %1").arg(text.endsWith('/') ? path : folder.filePath()));
+        return;
+    }
+    if (target.exists() ? !target.isWritable() : !folder.isWritable()) {
+        QMessageBox::warning(this, tr("Permission Denied"), tr("You do not have permission to write to: %1").arg(target.exists() ? path : folder.filePath()));
+        return;
+    }
+    if (target.exists()) {
+        const auto res = QMessageBox::question(this, tr("Confirm Overwrite"),
+            tr("A file named \"%1\" already exists in this folder.\nDo you want to replace it?").arg(target.fileName()),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+        if (res != QMessageBox::Yes) return;
+    }
+    finish({ path });
 }
 
 QString FilePickerDialog::selectedPath() const {
-    return m_resultPath;
+    return m_resultPaths.value(0);
 }
 
 QStringList FilePickerDialog::selectedPaths() const {
-    if (!m_resultPaths.isEmpty()) return m_resultPaths;
-    if (!m_resultPath.isEmpty()) return QStringList{ m_resultPath };
-    return QStringList();
+    return m_resultPaths;
 }
 
 void FilePickerDialog::setMultipleSelection(bool multiple) {

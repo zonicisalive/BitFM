@@ -66,7 +66,8 @@ void DirectoryViewTab::setupUi() {
     connect(m_fileView, &FileViewWidget::backRequested, this, &DirectoryViewTab::navigateBack);
     connect(m_fileView, &FileViewWidget::forwardRequested, this, &DirectoryViewTab::navigateForward);
     connect(m_fileView, &FileViewWidget::openPathRequested, this, [this](const QString &path) {
-        if (FileOperations::isTrashPath(m_currentPath)) {
+        // Only for items listed here: going up out of the Trash is plain navigation.
+        if (FileOperations::isTrashPath(m_currentPath) && path.startsWith(m_currentPath + "/")) {
             auto res = QMessageBox::question(this, tr("Restore Item"),
                 tr("Do you want to restore '%1' from the Trash?").arg(QFileInfo(path).fileName()),
                 QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
@@ -77,7 +78,7 @@ void DirectoryViewTab::setupUi() {
             }
             return;
         }
-        if (QFileInfo(path).isDir()) {
+        if (FileSystemModel::isVirtualPath(path) || QFileInfo(path).isDir()) {
             navigateTo(path);
         } else {
             AppLauncher::instance().openPath(path);
@@ -294,15 +295,11 @@ void DirectoryViewTab::applySearch(const QString &pattern, bool isRegex) {
 // the cursor on the item, rather than filtering the current folder by its text. Only acted on
 // when the user presses Enter, since every keystroke of a path is itself a valid path.
 bool DirectoryViewTab::revealPath(const QString &text) {
-    QString candidate = text.trimmed();
+    // A bare word is a search term, not a path
+    if (!text.contains('/') && !UserEnvironment::looksLikePath(text)) return false;
+    const QString base = m_currentPath.startsWith('/') ? m_currentPath : UserEnvironment::realUserHome();
+    const QString candidate = UserEnvironment::resolveTypedPath(text, base);
     if (candidate.isEmpty()) return false;
-    if (candidate.startsWith("file://")) candidate = QUrl(candidate).toLocalFile();
-    if (candidate.startsWith('~')) candidate.replace(0, 1, UserEnvironment::realUserHome());
-    if (!candidate.startsWith('/')) {
-        if (!candidate.contains('/')) return false;   // a bare word is a search term, not a path
-        candidate = QDir(m_currentPath).absoluteFilePath(candidate);
-    }
-    candidate = QDir::cleanPath(candidate);
 
     const QFileInfo info(candidate);
     if (!info.exists()) return false;
@@ -357,7 +354,10 @@ void DirectoryViewTab::onDirectoryLoaded(const QString &, int itemCount) {
     }
 }
 
-void DirectoryViewTab::onDirectoryLoadError(const QString &, const QString &errorMessage) {
+void DirectoryViewTab::onDirectoryLoadError(const QString &path, const QString &errorMessage) {
+    // The open folder was deleted or unmounted: step back to what is left of its path.
+    if (path == m_currentPath && path.startsWith('/') && !QFileInfo::exists(path))
+        navigateTo(UserEnvironment::nearestExistingDir(path), false);
     m_errorBanner->showMessage(tr("Cannot Access Folder"), errorMessage, BannerType::Error);
     emit statusMessageRequested(errorMessage);
 }

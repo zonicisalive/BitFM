@@ -35,6 +35,10 @@ public:
 
     QStringList selectedPaths() const;
     void selectAll();
+    void openSelected();
+    void focusFirst();
+    // In a file dialog letters jump to names and files are handed back instead of launched.
+    void setPickerMode(bool on) { m_pickerMode = on; }
     void invertSelection();
     void showColumnMenu(const QPoint &pos);
     void selectAfterLoad(const QStringList &paths);   // apply once the model has reloaded
@@ -90,6 +94,7 @@ public slots:
     void onNewFolderAction();
     void onNewFileAction();
     void onPropertiesAction();
+    void onSelectPatternAction();
 
 private slots:
     void onItemDoubleClicked(const QModelIndex &proxyIndex);
@@ -98,14 +103,21 @@ private slots:
     void onOpenInTerminalAction();
 
     // New features slots
-    void onCompressZipAction();
-    void onCompressTarXzAction();
     void onExtractHereAction();
     void onExtractToFolderAction();
     void onGitDiffAction();
     void onGitLogAction();
 
 private:
+    bool handleKey(QKeyEvent *ke);
+    void restoreAfterReload(const QString &path);
+    void compressSelected(const QString &format);
+
+    bool m_pickerMode = false;
+    bool m_restoring = false;
+    QString m_loadedPath;                 // folder the current selection belongs to
+    QStringList m_lastSelection;
+    int m_scrollBeforeReload = 0;
     QStringList m_selectAfterLoad;
     QTimer m_springTimer;                 // spring-loaded folders: hover while dragging to enter
     QString m_springPath;

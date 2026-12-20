@@ -40,7 +40,7 @@ public:
     void setAcceptLabel(const QString &label);
 
 public slots:
-    void navigateTo(const QString &path, bool recordHistory = true);
+    bool navigateTo(const QString &path, bool recordHistory = true);
     void navigateBack();
     void navigateForward();
     void navigateUp();
@@ -54,7 +54,6 @@ protected:
     void paintEvent(QPaintEvent *event) override;
 
 private slots:
-    void onNavigateRequested(const QString &path);
     void onFileSelectionChanged(const QStringList &selectedPaths);
     void onActionAccept();
     void onSearchChanged(const QString &pattern, bool isRegex);
@@ -63,14 +62,23 @@ private slots:
 
 private:
     void setupUi();
+    void closeSearch();
+    void editLocation(const QString &prefix);
+    void goToLocation(const QString &path);
+    void showLocationError(const QString &message);
+    void setAutoName(const QStringList &paths);
+    bool nameIsAuto() const;
+    QString baseDir() const;
+    void finish(const QStringList &paths);
     void updateNavButtons();
 
     PickerMode m_mode;
     bool m_multiple = false;
     QString m_initialPath;
     QString m_defaultName;
-    QString m_resultPath;
     QStringList m_resultPaths;
+    QString m_autoName;        // last text the dialog itself put in the name field
+    QStringList m_autoPaths;   // and the items it stands for
 
     QStack<QString> m_backStack;
     QStack<QString> m_forwardStack;

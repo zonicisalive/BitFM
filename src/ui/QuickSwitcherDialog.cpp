@@ -1,4 +1,5 @@
 #include "QuickSwitcherDialog.h"
+#include "UserEnvironment.h"
 #include "ThemeManager.h"
 #include "TagManager.h"
 #include "FileSystemModel.h"
@@ -126,7 +127,7 @@ void QuickSwitcherDialog::indexPlaces() {
         }
     };
 
-    addPlace(tr("Home"), QDir::homePath(), "user-home");
+    addPlace(tr("Home"), UserEnvironment::realUserHome(), "user-home");
     addPlace(tr("Desktop"), QStandardPaths::writableLocation(QStandardPaths::DesktopLocation), "user-desktop");
     addPlace(tr("Downloads"), QStandardPaths::writableLocation(QStandardPaths::DownloadLocation), "folder-download");
     addPlace(tr("Documents"), QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation), "folder-documents");
@@ -162,9 +163,27 @@ void QuickSwitcherDialog::filterItems(const QString &query) {
     m_resultsList->clear();
     QString q = query.trimmed();
 
+    // A typed path lists that place and what is inside it, wherever it is on disk.
+    QList<SwitcherItem> typed;
+    if (UserEnvironment::looksLikePath(q)) {
+        const QFileInfo target(UserEnvironment::resolveTypedPath(q, m_currentDir));
+        const bool inside = q.endsWith('/') || target.absoluteFilePath() == "/";
+        auto add = [&typed](const QFileInfo &fi) {
+            typed.append({ fi.fileName().isEmpty() ? fi.absoluteFilePath() : fi.fileName(), fi.absoluteFilePath(), fi.isDir() ? "Folder" : "File",
+                           fi.isDir() ? "folder" : "text-x-generic", fi.isDir() });
+        };
+        if (target.exists()) add(target);
+        const QDir dir(inside ? target.absoluteFilePath() : target.absolutePath());
+        const QString prefix = inside ? QString() : target.fileName();
+        for (const QFileInfo &fi : dir.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | (prefix.startsWith('.') ? QDir::Hidden : QDir::Filters()), QDir::DirsFirst | QDir::Name)) {
+            if (typed.size() >= 50) break;
+            if (fi.absoluteFilePath() != target.absoluteFilePath() && fi.fileName().startsWith(prefix, Qt::CaseInsensitive)) add(fi);
+        }
+    }
+
     int matched = 0;
-    for (const SwitcherItem &item : m_allItems) {
-        if (q.isEmpty() || item.name.contains(q, Qt::CaseInsensitive) || item.path.contains(q, Qt::CaseInsensitive)) {
+    for (const SwitcherItem &item : typed.isEmpty() ? m_allItems : typed) {
+        if (!typed.isEmpty() || q.isEmpty() || item.name.contains(q, Qt::CaseInsensitive) || item.path.contains(q, Qt::CaseInsensitive)) {
             QListWidgetItem *listItem = new QListWidgetItem();
             listItem->setText(QString("%1   —   %2").arg(item.name, item.path));
             listItem->setData(Qt::UserRole, item.path);

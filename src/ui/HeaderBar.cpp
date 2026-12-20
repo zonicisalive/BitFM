@@ -5,6 +5,7 @@
 #include <QFrame>
 #include <QIcon>
 #include <QMouseEvent>
+#include <QKeyEvent>
 #include <QEvent>
 
 HeaderBar::HeaderBar(bool primary, QWidget *parent)
@@ -36,6 +37,11 @@ HeaderBar::HeaderBar(bool primary, QWidget *parent)
     m_locationStack->addWidget(m_breadcrumb);
     m_locationStack->addWidget(m_searchBar);
     m_layout->addWidget(m_locationStack, 1);
+    // searchClosed has already put the breadcrumb back; reopen it as an editor holding the path.
+    connect(m_searchBar, &SearchBarWidget::locationTyped, this, [this](const QString &text) {
+        m_locationStack->setCurrentWidget(m_breadcrumb);
+        m_breadcrumb->editPath(text);
+    });
 
     m_layout->addSpacing(6);
 
@@ -157,6 +163,13 @@ void HeaderBar::setToolActions(const QList<QAction*> &actions) {
     m_customActions = actions;
     rebuildToolbar();
     applyStyle();
+}
+
+// QLineEdit lets Enter travel on to its parents. In a dialog it would reach QDialog and press the
+// default button, so confirming a location or a search would also try to open a file.
+void HeaderBar::keyPressEvent(QKeyEvent *event) {
+    if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) { event->accept(); return; }
+    QWidget::keyPressEvent(event);
 }
 
 void HeaderBar::mousePressEvent(QMouseEvent *event) {

@@ -18,7 +18,9 @@ FileSystemModel::FileSystemModel(QObject *parent)
 {
     m_watcherDebounceTimer.setSingleShot(true);
     m_watcherDebounceTimer.setInterval(100); // 100ms debounce
-    connect(&m_watcherDebounceTimer, &QTimer::timeout, this, &FileSystemModel::refresh);
+    connect(&m_watcherDebounceTimer, &QTimer::timeout, this, [this]() {
+        if (!m_isSearching) refresh();   // a busy folder must not restart a running search over and over
+    });
 
     m_thumbnailBatchTimer.setSingleShot(true);
     m_thumbnailBatchTimer.setInterval(50); // 50ms batching for thumbnail updates
@@ -550,6 +552,8 @@ void FileSystemModel::searchRecursive(const QString &pattern, bool isRegex) {
     }
 
     m_isSearching = true;
+    m_searchPattern = pattern;
+    m_searchRegex = isRegex;
     const uint searchId = ++m_currentSearchId;
     const QString rootPath = m_currentPath;
     const bool showHidden = m_showHidden;
@@ -661,6 +665,7 @@ void FileSystemModel::searchRecursive(const QString &pattern, bool isRegex) {
 
 void FileSystemModel::refresh() {
     if (m_isSearching) {
+        searchRecursive(m_searchPattern, m_searchRegex);   // deleted or renamed hits must not linger
         return;
     }
     loadDirectoryInternal();
@@ -729,6 +734,10 @@ void FileSystemModel::loadDirectoryInternal() {
         }
     } else {
         QFileInfo dirInfo(m_currentPath);
+        if (!dirInfo.exists()) {
+            emit directoryLoadError(m_currentPath, tr("'%1' no longer exists.").arg(dirInfo.fileName()));
+            return;
+        }
         if (!dirInfo.isReadable()) {
             emit directoryLoadError(m_currentPath, tr("Permission Denied: Cannot access '%1'.").arg(dirInfo.fileName()));
             return;

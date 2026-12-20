@@ -84,7 +84,7 @@
 | **`F4`** | Toggle File Inspector Panel |
 | **`F12`** | Toggle Dropdown Terminal Drawer |
 | **`Space`** | Floating Quick Preview (Video/PDF/Image/Code) |
-| **`Ctrl + L`** | Focus / Edit Location Breadcrumb Bar |
+| **`Ctrl + L`** | Focus / Edit Location Breadcrumb Bar (in file dialogs also `/` or `~`) |
 | **`Ctrl + H`** / **`.`** | Toggle Hidden Files (`.dotfiles`) |
 | **`Ctrl + B`** | Toggle Places / Devices Sidebar |
 | **`Ctrl + M`** | Toggle Menu Bar |
@@ -102,6 +102,7 @@
 | **`Alt + Right`** | Navigate Forward |
 | **`Alt + Home`** | Navigate to User Home |
 | **`Ctrl + A`** | Select All Items |
+| **`Ctrl + S`** | Select Items Matching a Pattern (`*.jpg`) |
 | **`Delete`** | Move Selected Items to Trash |
 | **`Shift + Delete`** | Permanently Delete Selected Items |
 | **`Esc`** | Close Search Bar / Dialogs / Popups |

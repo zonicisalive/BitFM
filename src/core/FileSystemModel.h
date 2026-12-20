@@ -70,6 +70,7 @@ public:
 
     const FileItem* itemAt(int row) const;
     const FileItem* itemForIndex(const QModelIndex &index) const;
+    static bool isVirtualPath(const QString &path) { return path.startsWith("recent:") || path.startsWith("tag:") || path.startsWith("tags:"); }
     int findRowByPath(const QString &filePath) const;
 
     int totalItemCount() const;
@@ -111,6 +112,8 @@ private:
     Qt::SortOrder m_sortOrder = Qt::AscendingOrder;
 
     std::atomic<bool> m_isSearching { false };
+    QString m_searchPattern;
+    bool m_searchRegex = false;
     std::atomic<uint> m_currentSearchId { 0 };
     struct AliveGuard { QMutex mutex; std::atomic<bool> alive { true }; };
     std::shared_ptr<AliveGuard> m_alive = std::make_shared<AliveGuard>();

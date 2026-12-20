@@ -426,6 +426,17 @@ bool AppLauncher::openPath(const QString &filePath) {
 bool AppLauncher::openPaths(const QStringList &filePaths) {
     if (filePaths.isEmpty()) return false;
 
+    // A mixed selection goes to each type's own default application, not all to the first one's.
+    if (filePaths.size() > 1) {
+        QMap<QString, QStringList> byApp;
+        for (const QString &p : filePaths) byApp[getDefaultApp(p).desktopFile] << p;
+        if (byApp.size() > 1) {
+            bool ok = true;
+            for (const QStringList &group : std::as_const(byApp)) ok = openPaths(group) && ok;
+            return ok;
+        }
+    }
+
     QString first = filePaths.first();
     QFileInfo fi(first);
 

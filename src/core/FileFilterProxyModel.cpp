@@ -36,17 +36,6 @@ bool FileFilterProxyModel::isRegex() const {
     return m_isRegex;
 }
 
-void FileFilterProxyModel::setKeepFoldersVisible(bool keep) {
-    if (m_keepFoldersVisible != keep) {
-        m_keepFoldersVisible = keep;
-        invalidate();
-    }
-}
-
-bool FileFilterProxyModel::keepFoldersVisible() const {
-    return m_keepFoldersVisible;
-}
-
 void FileFilterProxyModel::setDirectoriesOnly(bool dirsOnly) {
     if (m_directoriesOnly != dirsOnly) {
         m_directoriesOnly = dirsOnly;
@@ -120,7 +109,6 @@ bool FileFilterProxyModel::filterAcceptsRow(int sourceRow, const QModelIndex &so
     // Folders are always preserved and visible for navigation in file dialogs
     if (isDir) {
         if (!m_searchPattern.isEmpty()) {
-            if (m_keepFoldersVisible) return true;
             QString dirName = index.data(Qt::DisplayRole).toString();
             if (m_isRegex && m_regex.isValid()) return m_regex.match(dirName).hasMatch();
             return dirName.contains(m_searchPattern, Qt::CaseInsensitive);
