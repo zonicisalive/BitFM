@@ -31,6 +31,13 @@ public:
     static QString trashPath();
     static bool isTrashPath(const QString &path);
     static bool isTrashAvailable();
+    // Phones, cameras, USB drives and network folders keep nothing in the Trash: what is
+    // deleted there is deleted for good, after asking.
+    enum class Storage { Local, Phone, Removable, Network };
+    static Storage storageOf(const QString &path);
+    static bool canTrash(const QString &path) { return storageOf(path) == Storage::Local; }
+    // Asks before deleting for good; `where` names the device when the Trash was not an option.
+    static bool confirmDelete(QWidget *window, const QStringList &paths, Storage where = Storage::Local);
 
     bool createNewFolder(const QString &parentDir, const QString &folderName, QString *errorMessage = nullptr);
     bool createNewFile(const QString &parentDir, const QString &fileName, QString *errorMessage = nullptr);

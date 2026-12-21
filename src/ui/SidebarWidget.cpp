@@ -1,3 +1,4 @@
+#include <QHash>
 #include "SidebarWidget.h"
 #include <QUrl>
 #include <QMimeData>
@@ -350,9 +351,19 @@ void SidebarWidget::addDeviceItem(QTreeWidgetItem *parent, const QString &title,
     item->setData(0, Qt::UserRole + 2, isRemovable); // isRemovable flag
     item->setData(0, Qt::UserRole + 3, deviceNode);
 
-    QIcon icon = QIcon::fromTheme(iconName, QIcon::fromTheme("drive-harddisk"));
-    item->setIcon(0, icon);
-    item->setToolTip(0, mountPath.isEmpty() ? tr("Click to mount %1").arg(deviceNode) : mountPath);
+    // Icon themes name these differently; the first one the theme has wins.
+    static const QHash<QString, QStringList> alternatives = {
+        { "smartphone", { "smartphone", "phone", "pda", "multimedia-player" } },
+        { "drive-removable-media-usb", { "drive-removable-media-usb", "drive-removable-media", "media-flash", "drive-harddisk-usb" } },
+        { "camera-photo", { "camera-photo", "camera", "multimedia-photo-viewer" } },
+    };
+    QIcon icon;
+    for (const QString &name : alternatives.value(iconName, { iconName }))
+        if (QIcon::hasThemeIcon(name)) { icon = QIcon::fromTheme(name); break; }
+    item->setIcon(0, icon.isNull() ? QIcon::fromTheme("drive-harddisk") : icon);
+    item->setToolTip(0, !mountPath.isEmpty() ? mountPath
+                        : deviceNode.startsWith("phone-unsupported:") ? tr("Phone support (gvfs-mtp) is not installed")
+                        : deviceNode.contains("://") ? tr("Click to open") : tr("Click to mount %1").arg(deviceNode));
 }
 
 void SidebarWidget::addTagItem(QTreeWidgetItem *parent, const QString &tagName, const QString &displayName, const QColor &color) {
@@ -452,7 +463,7 @@ void SidebarWidget::onItemClicked(QTreeWidgetItem *item, int) {
         if (DeviceManager::instance().mountDevice(devNode, &outMount, &err, this)) {
             emit locationSelected(outMount);
         } else if (!err.isEmpty() && err != tr("Operation cancelled by user.")) {
-            QMessageBox::warning(this, tr("Mount Error"), err);
+            QMessageBox::warning(this, devNode.contains("://") || devNode.startsWith("phone-") ? tr("Phone") : tr("Mount Error"), err);
         }
     } else {
         emit locationSelected(path);

@@ -9,7 +9,11 @@
 #include <QMessageBox>
 #include <QApplication>
 #include <QProcess>
+#include <QPushButton>
+#include <QStyle>
+#include <QStorageInfo>
 #include <cerrno>
+#include <unistd.h>
 #include <cstring>
 
 FileOperations::FileOperations(QObject *parent)
@@ -41,6 +45,52 @@ bool FileOperations::isTrashAvailable() {
     return dir.exists() || dir.mkpath(".");
 }
 
+FileOperations::Storage FileOperations::storageOf(const QString &path) {
+    const QString clean = QDir::cleanPath(path);
+    if (clean.startsWith(QString("/run/user/%1/gvfs/").arg(getuid()))) {
+        const QString mount = clean.section('/', 5, 5);
+        return mount.startsWith("mtp:") || mount.startsWith("gphoto2:") || mount.startsWith("afc:") ? Storage::Phone : Storage::Network;
+    }
+    QFileInfo fi(clean);
+    while (!fi.exists() && fi.absolutePath() != fi.absoluteFilePath()) fi.setFile(fi.absolutePath());
+    const QStorageInfo st(fi.absoluteFilePath());
+    const QByteArray fs = st.fileSystemType().toLower();
+    if (fs.contains("mtp") || fs.contains("gphoto") || fs.contains("ifuse")) return Storage::Phone;
+    for (const char *net : { "nfs", "cifs", "smb", "sshfs", "davfs", "ftp", "9p", "afs", "ceph", "glusterfs" })
+        if (fs.contains(net)) return Storage::Network;
+    // A partition's directory sits inside its disk's, which says whether the disk can be pulled out.
+    const QString dev = QFileInfo(QString::fromLocal8Bit(st.device())).fileName();
+    if (dev.isEmpty()) return Storage::Local;
+    QString node = QFileInfo("/sys/class/block/" + dev).canonicalFilePath();
+    if (node.contains("/usb")) return Storage::Removable;   // USB disks often report "not removable"
+    for (int up = 0; up < 2 && !node.isEmpty(); ++up, node = QFileInfo(node).absolutePath()) {
+        QFile f(node + "/removable");
+        if (f.open(QIODevice::ReadOnly)) return f.readAll().trimmed() == "1" ? Storage::Removable : Storage::Local;
+    }
+    return Storage::Local;
+}
+
+bool FileOperations::confirmDelete(QWidget *window, const QStringList &paths, Storage where) {
+    if (paths.isEmpty()) return false;
+    const QString what = paths.size() == 1 ? tr("\"%1\"").arg(QFileInfo(paths.first()).fileName()) : tr("%n items", "", paths.size());
+    QString why;
+    switch (where) {
+        case Storage::Phone:     why = tr("Files on a phone or camera cannot be moved to the Trash."); break;
+        case Storage::Removable: why = tr("Files on a removable drive are not moved to the Trash."); break;
+        case Storage::Network:   why = tr("Files in a network folder cannot be moved to the Trash."); break;
+        case Storage::Local:     break;
+    }
+    QMessageBox box(QMessageBox::Warning, tr("Delete Permanently"), tr("Permanently delete %1?").arg(what), QMessageBox::NoButton, window);
+    box.setInformativeText((why.isEmpty() ? QString() : why + "\n") + tr("This cannot be undone."));
+    QPushButton *del = box.addButton(tr("Delete"), QMessageBox::DestructiveRole);
+    del->setProperty("class", "danger");
+    del->style()->unpolish(del);    // the box has already styled it
+    del->style()->polish(del);
+    box.setDefaultButton(box.addButton(QMessageBox::Cancel));   // Enter must not delete by accident
+    box.exec();
+    return box.clickedButton() == del;
+}
+
 void FileOperations::start(FileJob *job, QWidget *window, JobDone done) {
     if (done) connect(job, &FileJob::finished, window ? static_cast<QObject*>(window) : &JobQueue::instance(),
                       [job, done]() { done(job->result()); });
@@ -59,7 +109,15 @@ void FileOperations::moveFiles(const QStringList &sourcePaths, const QString &de
     start(job, window, done);
 }
 
-void FileOperations::moveToTrash(const QStringList &filePaths, QWidget *window, JobDone done) {
+void FileOperations::moveToTrash(const QStringList &paths, QWidget *window, JobDone done) {
+    QStringList filePaths, elsewhere;
+    Storage where = Storage::Local;
+    for (const QString &p : paths) {
+        const Storage s = storageOf(p);
+        if (s == Storage::Local) filePaths << p;
+        else { elsewhere << p; where = s; }
+    }
+    if (!elsewhere.isEmpty() && confirmDelete(window, elsewhere, where)) deletePermanently(elsewhere, window, filePaths.isEmpty() ? done : JobDone());
     if (filePaths.isEmpty()) return;
     auto *job = new TransferJob(TransferJob::Trash, filePaths);
     connect(job, &FileJob::finished, &UndoManager::instance(), [job]() { UndoManager::instance().recordTrash(job->result().moved); });

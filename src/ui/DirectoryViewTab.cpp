@@ -126,10 +126,7 @@ void DirectoryViewTab::setupUi() {
     connect(m_trashBar, &TrashBarWidget::deleteRequested, this, [this]() {
         QStringList sel = m_fileView->selectedPaths();
         if (!sel.isEmpty()) {
-            auto reply = QMessageBox::question(this, tr("Delete Permanently"),
-                tr("Permanently delete %n item(s) from the Trash?\nThis action cannot be undone.", "", sel.size()),
-                QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-            if (reply != QMessageBox::Yes) return;
+            if (!FileOperations::confirmDelete(this, sel)) return;
             FileOperations ops;
             ops.deletePermanently(sel, this);
         }

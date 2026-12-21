@@ -1045,6 +1045,9 @@ QString ThemeManager::getModernStyleSheet(const ThemeColors &c, double opacity, 
         "  background-color: %8;"
         "}"
 
+        "QPushButton[class='danger'] { color: %20; }"
+        "QPushButton[class='danger']:hover { background-color: %21; border: 1px solid %20; }"
+
         /* ─── Tooltip ─── */
         "QToolTip {"
         "  background-color: %14;"
@@ -1077,6 +1080,8 @@ QString ThemeManager::getModernStyleSheet(const ThemeColors &c, double opacity, 
         readableOn(c.accent),      // %17
         readableOn(c.bgSelection), // %18
         c.textMuted,               // %19
+        c.danger,                  // %20
+        hexToRgba(c.danger, 0.14), // %21
     };
     for (int i = std::size(args); i >= 1; --i) sheet.replace("%" + QString::number(i), args[i - 1]);
     return sheet

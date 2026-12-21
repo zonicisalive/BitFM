@@ -7,6 +7,9 @@
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QKeyEvent>
+#include <QVector>
+
+struct ListRow;
 
 class QuickPreviewDialog : public QDialog {
     Q_OBJECT
@@ -21,12 +24,17 @@ protected:
     void keyPressEvent(QKeyEvent *event) override;
     void showEvent(QShowEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     void setupUi();
     void fitToScreen();
     void setImage(const QPixmap &pix, bool playBadge = false);
     void fitImage();
+    void setPlaceholder(const QPixmap &art, const QString &title, const QString &detail);
+    void showListing(const QVector<ListRow> &rows, int hidden);
+    bool m_checker = false;   // a checkerboard behind transparent images
+    bool m_paper = false;     // a document page, framed
     QPixmap m_source;
     bool m_sourceBadge = false;
 

@@ -39,6 +39,7 @@ public:
 
     QList<StorageDevice> devices() const;
     QList<StorageDevice> networkMounts() const;
+    static bool phoneSupportInstalled();   // the GVFS part that lets file managers see phones
 
     bool mountDevice(const QString &deviceNode, QString *outMountPath = nullptr, QString *error = nullptr, QWidget *parentWidget = nullptr);
     bool unmountDevice(const QString &mountPath, QString *error = nullptr);

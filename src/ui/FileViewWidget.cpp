@@ -1605,9 +1605,9 @@ void FileViewWidget::onCustomContextMenuRequested(const QPoint &pos) {
         }
 
         menu.addSeparator();
-        auto *trashAct  = menu.addAction(ThemeManager::glyph("user-trash"), tr("Move to Trash"));
+        if (FileOperations::canTrash(selected.first()))     // elsewhere Delete is the only kind there is
+            connect(menu.addAction(ThemeManager::glyph("user-trash"), tr("Move to Trash")), &QAction::triggered, this, &FileViewWidget::onTrashAction);
         auto *deleteAct = menu.addAction(ThemeManager::glyph("edit-delete"),tr("Delete Permanently"));
-        connect(trashAct,  &QAction::triggered, this, &FileViewWidget::onTrashAction);
         connect(deleteAct, &QAction::triggered, this, &FileViewWidget::onDeletePermanentlyAction);
 
         if (selected.size() == 1) {
@@ -2176,10 +2176,7 @@ void FileViewWidget::onDeletePermanentlyAction() {
     if (refuseInArchive()) return;
     QStringList selected = selectedPaths();
     if (selected.isEmpty()) return;
-    auto reply = QMessageBox::question(this, tr("Permanent Deletion"),
-        tr("Permanently delete %1 item(s)? This cannot be undone.").arg(selected.size()),
-        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-    if (reply != QMessageBox::Yes) return;
+    if (!FileOperations::confirmDelete(this, selected, FileOperations::storageOf(selected.first()))) return;
     m_fileOps.deletePermanently(selected, this);
 }
 

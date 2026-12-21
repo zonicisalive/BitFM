@@ -1,4 +1,5 @@
 #include "DeviceManager.h"
+#include <QUrl>
 #include <QTemporaryFile>
 #include "UnlockDeviceDialog.h"
 #include "UserEnvironment.h"
@@ -80,7 +81,7 @@ void DeviceManager::refresh() {
 
                 if (name.startsWith("mtp:host=")) {
                     dev.name = tr("Android Device");
-                    dev.iconName = "multimedia-player-apple-ipod";
+                    dev.iconName = "smartphone";
                     dev.isAndroid = true;
                     dev.isRemovable = true;
                     newDevices.append(dev);
@@ -103,6 +104,61 @@ void DeviceManager::refresh() {
                     newDevices.append(dev);
                 }
             }
+        }
+
+        // 1b. Phones and cameras that are plugged in but not open yet, the way other file managers
+        // list them: from the GVFS volume monitors, or straight from the USB bus when the support
+        // for phones is not installed, so the sidebar can say what is missing.
+        const bool mtpSupport = phoneSupportInstalled();
+        QStringList shown;    // gvfs names and activation roots already listed
+        for (const StorageDevice &d : newDevices) if (d.isAndroid) shown << d.mountPath.section('/', -1);
+        if (mtpSupport) {
+            QProcess gio;
+            gio.start("gio", { "mount", "-li" });
+            if (gio.waitForFinished(1500)) {
+                QString name;
+                for (const QString &raw : QString::fromUtf8(gio.readAllStandardOutput()).split('\n')) {
+                    const QString line = raw.trimmed();
+                    if (line.startsWith("Volume(")) name = line.section(": ", 1);
+                    if (!line.startsWith("activation_root=")) continue;
+                    const QString uri = line.mid(16);
+                    const QString scheme = uri.section(':', 0, 0);
+                    if (scheme != "mtp" && scheme != "gphoto2" && scheme != "afc") continue;
+                    const QString host = QUrl::fromPercentEncoding(uri.section("://", 1).section('/', 0, 0).toUtf8());
+                    const QString gvfsName = scheme + ":host=" + host;
+                    bool mounted = false;
+                    for (StorageDevice &d : newDevices)
+                        if (d.isAndroid && d.mountPath.section('/', -1) == gvfsName) { d.name = name; mounted = true; }   // its real name
+                    shown << gvfsName << host;
+                    if (mounted) continue;
+                    StorageDevice dev;
+                    dev.id = dev.deviceNode = uri;
+                    dev.name = name.isEmpty() ? tr("Phone") : name;
+                    dev.iconName = scheme == "gphoto2" ? "camera-photo" : "smartphone";
+                    dev.isAndroid = dev.isRemovable = true;
+                    newDevices.append(dev);
+                }
+            }
+        }
+        for (const QFileInfo &usb : QDir("/sys/bus/usb/devices").entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            auto read = [](const QString &file) { QFile f(file); return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()).trimmed() : QString(); };
+            const QString dir = usb.absoluteFilePath();
+            if (!QFile::exists(dir + "/idVendor")) continue;
+            bool phone = false;
+            for (const QFileInfo &iface : QDir(dir).entryInfoList({ usb.fileName() + ":*" }, QDir::Dirs))
+                phone |= read(iface.absoluteFilePath() + "/bInterfaceClass") == "06" || read(iface.absoluteFilePath() + "/interface").contains("MTP");
+            if (!phone) continue;
+            const QString serial = read(dir + "/serial");
+            bool listed = false;
+            for (const QString &s : shown) listed |= serial.isEmpty() ? true : s.contains(serial);
+            if (listed) continue;
+            StorageDevice dev;
+            dev.name = QString("%1 %2").arg(read(dir + "/manufacturer"), read(dir + "/product")).simplified();
+            if (dev.name.isEmpty()) dev.name = tr("Phone");
+            dev.id = dev.deviceNode = "phone-unsupported:" + usb.fileName();
+            dev.iconName = "smartphone";
+            dev.isAndroid = dev.isRemovable = true;
+            newDevices.append(dev);
         }
 
         // 2. Scan block devices using lsblk
@@ -164,16 +220,16 @@ void DeviceManager::refresh() {
                             dev.iconName = "drive-harddisk-root";
                         } else if (!label.isEmpty()) {
                             dev.name = label;
-                            dev.iconName = isRemovable ? "media-flash" : "drive-harddisk";
+                            dev.iconName = isRemovable ? "drive-removable-media-usb" : "drive-harddisk";
                         } else if (!size.isEmpty()) {
                             dev.name = QString("%1 Volume").arg(size);
-                            dev.iconName = isRemovable ? "media-flash" : "drive-harddisk";
+                            dev.iconName = isRemovable ? "drive-removable-media-usb" : "drive-harddisk";
                         } else if (!model.isEmpty()) {
                             dev.name = QString("%1 (%2)").arg(model, size);
-                            dev.iconName = isRemovable ? "media-flash" : "drive-harddisk";
+                            dev.iconName = isRemovable ? "drive-removable-media-usb" : "drive-harddisk";
                         } else {
                             dev.name = QString("%1 (%2)").arg(name, size);
-                            dev.iconName = isRemovable ? "media-flash" : "drive-harddisk";
+                            dev.iconName = isRemovable ? "drive-removable-media-usb" : "drive-harddisk";
                         }
 
                         if (dev.isMounted) {
@@ -211,8 +267,38 @@ void DeviceManager::refresh() {
     });
 }
 
+bool DeviceManager::phoneSupportInstalled() {
+    for (const char *dir : { "/usr/lib", "/usr/libexec", "/usr/lib/gvfs", "/usr/libexec/gvfs" })
+        if (QFile::exists(QString(dir) + "/gvfs-mtp-volume-monitor")) return true;
+    return false;
+}
+
 bool DeviceManager::mountDevice(const QString &deviceNode, QString *outMountPath, QString *error, QWidget *parentWidget) {
     if (deviceNode.isEmpty()) return false;
+
+    if (deviceNode.startsWith("phone-unsupported:")) {
+        if (error) *error = tr("This phone is connected, but phone support is not installed.\n\n"
+                               "Install the gvfs-mtp package (on Arch: sudo pacman -S gvfs-mtp), then unplug the phone "
+                               "and plug it back in.");
+        return false;
+    }
+    // Phones and cameras open through GVFS and appear under /run/user/<uid>/gvfs.
+    if (deviceNode.contains("://")) {
+        QProcess gio;
+        gio.start("gio", { "mount", deviceNode });
+        gio.closeWriteChannel();
+        if (!gio.waitForFinished(20000) || gio.exitCode() != 0) {
+            const QString why = QString::fromUtf8(gio.readAllStandardError()).trimmed();
+            if (error) *error = tr("The phone could not be opened. Unlock it and choose \"File transfer\" in the USB notification, then try again.")
+                              + (why.isEmpty() ? QString() : "\n\n" + why);
+            return false;
+        }
+        const QString host = QUrl::fromPercentEncoding(deviceNode.section("://", 1).section('/', 0, 0).toUtf8());
+        const QString path = QString("/run/user/%1/gvfs/%2:host=%3").arg(getuid()).arg(deviceNode.section(':', 0, 0), host);
+        if (outMountPath) *outMountPath = path;
+        refresh();
+        return QFileInfo::exists(path);
+    }
 
     // 1. First attempt: standard udisksctl mount (non-interactive)
     QProcess proc;
