@@ -63,7 +63,7 @@ void SidebarWidget::setupUi() {
     headerLayout->setSpacing(6);
 
     QLabel *appIcon = new QLabel(header);
-    appIcon->setPixmap(QIcon(":/icons/bitfm.png").pixmap(22, 22));   // our own logo, not the icon theme's file manager glyph
+    appIcon->setPixmap(QIcon(":/icons/bitfm.svg").pixmap(22, 22));   // our own logo, not the icon theme's file manager glyph
     appIcon->setStyleSheet("background: transparent;");
     headerLayout->addWidget(appIcon);
 

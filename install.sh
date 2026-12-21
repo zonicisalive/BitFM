@@ -206,6 +206,7 @@ install_files() {
         $SUDO install -Dm755 "$SCRIPT_DIR/build/bitfm" "$bin_dir/bitfm"
         $SUDO install -Dm644 "$SCRIPT_DIR/bitfm.desktop" "$app_dir/bitfm.desktop"
         $SUDO install -Dm644 "$SCRIPT_DIR/src/resources/bitfm.png" "$icon_dir/bitfm.png"
+        $SUDO install -Dm644 "$SCRIPT_DIR/src/resources/bitfm.svg" "$INSTALL_PREFIX/share/icons/hicolor/scalable/apps/bitfm.svg"
         $SUDO install -Dm644 "$SCRIPT_DIR/data/bitfm.1" "$man_dir/bitfm.1"
         $SUDO install -Dm644 "$SCRIPT_DIR/data/bitfm.portal" "$portal_dir/bitfm.portal"
         $SUDO install -Dm644 "$SCRIPT_DIR/data/org.freedesktop.impl.portal.desktop.bitfm.service" "$dbus_dir/"
@@ -218,11 +219,21 @@ install_files() {
         chmod +x "$bin_dir/bitfm"
         cp -f "$SCRIPT_DIR/bitfm.desktop" "$app_dir/bitfm.desktop"
         cp -f "$SCRIPT_DIR/src/resources/bitfm.png" "$icon_dir/bitfm.png"
+        install -Dm644 "$SCRIPT_DIR/src/resources/bitfm.svg" "$INSTALL_PREFIX/share/icons/hicolor/scalable/apps/bitfm.svg"
         cp -f "$SCRIPT_DIR/data/bitfm.1" "$man_dir/bitfm.1"
         cp -f "$SCRIPT_DIR/data/bitfm.portal" "$portal_dir/bitfm.portal"
         cp -f "$SCRIPT_DIR/data/org.freedesktop.impl.portal.desktop.bitfm.service" "$dbus_dir/"
         cp -f "$SCRIPT_DIR/data/org.freedesktop.FileManager1.service" "$dbus_dir/"
         cp -f "$SCRIPT_DIR/data/xdg-desktop-portal-bitfm.service" "$systemd_dir/"
+    fi
+
+    # Earlier versions left fixed-size copies of the old logo in the user's icons, which win over
+    # any system install; only the 256 px one is written now, and it is the new logo.
+    for old in "$HOME"/.local/share/icons/hicolor/*/apps/bitfm.png; do
+        if [ "$SYSTEM_INSTALL" = true ] || [[ "$old" != */256x256/* ]]; then rm -f "$old"; fi
+    done
+    if [ "$SYSTEM_INSTALL" = true ]; then
+        rm -f "$HOME/.local/share/pixmaps/bitfm.png" "$HOME/.local/share/icons/hicolor/scalable/apps/bitfm.svg"
     fi
 
     # D-Bus/systemd activation does not inherit the shell PATH: pin the absolute binary path

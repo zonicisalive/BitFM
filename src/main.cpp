@@ -116,7 +116,7 @@ int main(int argc, char *argv[]) {
     ThemeManager::applyTheme(app);
 
     // Set default application icon
-    QIcon appIcon(":/icons/bitfm.png");
+    QIcon appIcon(":/icons/bitfm.svg");
     if (appIcon.isNull()) appIcon = QIcon::fromTheme("bitfm", QIcon::fromTheme("system-file-manager", QIcon::fromTheme("folder")));
     app.setWindowIcon(appIcon);
 

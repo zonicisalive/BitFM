@@ -171,7 +171,7 @@ QWidget* AboutDialog::createAboutTab() {
 
     // Large App Icon
     QLabel *iconLabel = new QLabel(tab);
-    QIcon appIcon(":/icons/bitfm.png");
+    QIcon appIcon(":/icons/bitfm.svg");
     if (appIcon.isNull()) appIcon = QIcon::fromTheme("bitfm", QIcon::fromTheme("system-file-manager", QIcon::fromTheme("folder")));
     iconLabel->setPixmap(appIcon.pixmap(80, 80));
     iconLabel->setAlignment(Qt::AlignCenter);

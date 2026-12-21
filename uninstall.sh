@@ -16,7 +16,7 @@ echo -e "${BLUE}==>${NC} ${BOLD}Uninstalling BitFM...${NC}"
 # User install paths
 rm -f "$HOME/.local/bin/bitfm"
 rm -f "$HOME/.local/share/applications/bitfm.desktop"
-rm -f "$HOME/.local/share/icons/hicolor/256x256/apps/bitfm.png"
+rm -f "$HOME/.local/share/icons/hicolor/256x256/apps/bitfm.png" "$HOME/.local/share/icons/hicolor/scalable/apps/bitfm.svg"
 rm -f "$HOME/.local/share/man/man1/bitfm.1"
 rm -f "$HOME/.local/share/xdg-desktop-portal/portals/bitfm.portal"
 rm -f "$HOME/.local/share/dbus-1/services/org.freedesktop.impl.portal.desktop.bitfm.service"
@@ -38,6 +38,7 @@ if [ "$EUID" -eq 0 ]; then
     rm -f "/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.bitfm.service" "/usr/local/share/dbus-1/services/org.freedesktop.impl.portal.desktop.bitfm.service"
     rm -f "/usr/share/dbus-1/services/org.freedesktop.FileManager1.service" "/usr/local/share/dbus-1/services/org.freedesktop.FileManager1.service"
     rm -f "/usr/share/icons/hicolor/256x256/apps/bitfm.png" "/usr/local/share/icons/hicolor/256x256/apps/bitfm.png"
+    rm -f "/usr/share/icons/hicolor/scalable/apps/bitfm.svg" "/usr/local/share/icons/hicolor/scalable/apps/bitfm.svg"
     rm -f "/usr/lib/systemd/user/xdg-desktop-portal-bitfm.service"
 else
     # the user install registers the portal file system-wide; remove it if we can
