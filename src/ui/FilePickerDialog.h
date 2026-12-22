@@ -37,7 +37,12 @@ public:
     void setFilter(const QString &filter);
     // Replaces the built-in filter list with the ones the calling application asked for.
     void setNameFilters(const QList<QPair<QString, QStringList>> &filters, int currentIndex = 0);
+    int currentNameFilter() const;                                  // index into those, or -1
     void setAcceptLabel(const QString &label);
+    // An extra question the calling application wants answered: a list, or without options a check box.
+    void addChoice(const QString &id, const QString &label, const QList<QPair<QString, QString>> &options, const QString &initial);
+    QList<QPair<QString, QString>> choices() const;                 // id and answer, in the order they were added
+    void cancel();                                                  // closes it along with any question it has open
 
 public slots:
     bool navigateTo(const QString &path, bool recordHistory = true);
@@ -103,6 +108,9 @@ private:
     QLineEdit *m_fileNameEdit = nullptr;
     QComboBox *m_filterCombo = nullptr;
     QPushButton *m_acceptBtn = nullptr;
+    class QGridLayout *m_choiceRow = nullptr;
+    QList<QPair<QString, QWidget*>> m_choices;
+    bool m_ownFilters = false;
     QPushButton *m_cancelBtn = nullptr;
 
     QTimer m_searchDebounceTimer;

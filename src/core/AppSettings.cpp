@@ -7,6 +7,19 @@ AppSettings& AppSettings::instance() {
 }
 
 AppSettings::AppSettings() {
+    load();
+}
+
+void AppSettings::reload() {
+    const bool hidden = m_showHidden;
+    const int zoom = m_zoomLevel;
+    load();
+    m_folderViewsLoaded = false;
+    if (m_showHidden != hidden) emit showHiddenFilesChanged(m_showHidden);
+    if (m_zoomLevel != zoom) emit zoomLevelChanged(m_zoomLevel);
+}
+
+void AppSettings::load() {
     QSettings settings;
     m_viewMode = settings.value("view/mode", 0).toInt();
     m_showHidden = settings.value("view/showHidden", false).toBool();

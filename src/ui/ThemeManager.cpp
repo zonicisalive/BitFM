@@ -1211,6 +1211,14 @@ void ThemeManager::setThemeByName(const QString &name) {
     setTheme(AppTheme::CatppuccinMocha);
 }
 
+void ThemeManager::reload() {
+    if (isExternalSyncEnabled()) { checkAndReloadExternalTheme(); return; }
+    const QString saved = QSettings().value("appearance/theme").toString();
+    for (int i = 0; i <= static_cast<int>(AppTheme::PureLight); ++i)
+        if (getThemeColors(static_cast<AppTheme>(i)).name == saved) m_currentTheme = static_cast<AppTheme>(i);
+    setTheme(m_currentTheme);
+}
+
 AppTheme ThemeManager::currentTheme() const {
     return m_currentTheme;
 }

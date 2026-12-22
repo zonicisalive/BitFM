@@ -13,6 +13,7 @@ class AppSettings : public QObject {
 
 public:
     static AppSettings& instance();
+    void reload();      // picks up what another BitFM process has changed since
 
     // View mode (0 = DetailedList, 1 = IconGrid)
     int viewMode() const;
@@ -131,6 +132,7 @@ signals:
     void windowOpacityChanged(double opacity);
 
 private:
+    void load();
     AppSettings();
     ~AppSettings() override = default;
 

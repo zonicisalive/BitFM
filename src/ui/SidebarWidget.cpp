@@ -1,4 +1,5 @@
 #include <QHash>
+#include <QScrollBar>
 #include "SidebarWidget.h"
 #include <QUrl>
 #include <QMimeData>
@@ -126,6 +127,7 @@ void SidebarWidget::setupUi() {
     });
     sidebarMenuBtn->setMenu(sMenu);
     headerLayout->addWidget(sidebarMenuBtn);
+    m_menuBtn = sidebarMenuBtn;
 
     layout->addWidget(header);
 
@@ -243,7 +245,21 @@ static QTreeWidgetItem* makeSectionHeader(const QString &title) {
         return item;
 }
 
+void SidebarWidget::hideMenu() {
+    m_menuBtn->hide();
+}
+
+// The first highlight came before there was a size to scroll by.
+void SidebarWidget::showEvent(QShowEvent *event) {
+    QWidget::showEvent(event);
+    QTimer::singleShot(0, this, [this]() {
+        m_treeWidget->verticalScrollBar()->setValue(0);
+        if (QTreeWidgetItem *item = m_treeWidget->currentItem()) m_treeWidget->scrollToItem(item);
+    });
+}
+
 void SidebarWidget::populateAll() {
+    const int scrolled = m_treeWidget->verticalScrollBar()->value();
     m_treeWidget->clear();
     populateBookmarks();
     populatePlaces();
@@ -251,6 +267,8 @@ void SidebarWidget::populateAll() {
     populateNetwork();
     populateTags();
     m_treeWidget->expandAll();
+    highlightPath(m_highlighted);
+    m_treeWidget->verticalScrollBar()->setValue(scrolled);
 }
 
 void SidebarWidget::populateBookmarks() {
@@ -502,6 +520,7 @@ void SidebarWidget::onCustomContextMenuRequested(const QPoint &pos) {
 }
 
 void SidebarWidget::highlightPath(const QString &path) {
+    m_highlighted = path;
     if (path.isEmpty()) {
         m_treeWidget->clearSelection();
         m_treeWidget->setCurrentItem(nullptr);

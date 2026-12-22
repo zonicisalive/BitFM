@@ -159,6 +159,7 @@ int main(int argc, char *argv[]) {
 
     QString filter = parser.value(filterOption);
     QString initialPath = positional.isEmpty() ? QString() : positional.first();
+    if (initialPath.startsWith("file://")) initialPath = QUrl(initialPath).toLocalFile();
 
     // BITFM_SCREENSHOT with a picker option grabs the picker dialog and exits (UI checks).
     auto grabDialog = [](QDialog &dlg) -> bool {
@@ -214,9 +215,10 @@ int main(int argc, char *argv[]) {
         return 1;
     } else if (parser.isSet(folderOption)) {
         FilePickerDialog dlg(PickerMode::ChooseFolder, initialPath);
+        if (parser.isSet(multipleOption)) dlg.setMultipleSelection(true);
         if (grabDialog(dlg)) return 0;
         if (pick(dlg)) {
-            std::cout << qUtf8Printable(dlg.selectedPath()) << std::endl;
+            for (const QString &p : dlg.selectedPaths()) std::cout << qUtf8Printable(p) << std::endl;
             return 0;
         }
         return 1;

@@ -45,6 +45,7 @@ public:
     void focusView() { if (QAbstractItemView *v = currentActiveView()) v->setFocus(); }
     // In a file dialog letters jump to names and files are handed back instead of launched.
     void setPickerMode(bool on) { m_pickerMode = on; }
+    void setMultipleSelection(bool multiple);
     void invertSelection();
     void showColumnMenu(const QPoint &pos);
     void selectAfterLoad(const QStringList &paths);   // apply once the model has reloaded

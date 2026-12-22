@@ -18,6 +18,10 @@
 #include <QToolTip>
 #include <QSettings>
 #include <QRegularExpression>
+#include <QCheckBox>
+#include <QGridLayout>
+#include <QMenu>
+#include <QMimeDatabase>
 
 FilePickerDialog::FilePickerDialog(PickerMode mode, const QString &initialPath,
                                    const QString &defaultName, QWidget *parent)
@@ -59,13 +63,14 @@ FilePickerDialog::FilePickerDialog(PickerMode mode, const QString &initialPath,
         navigateTo(UserEnvironment::realUserHome(), false);
 
     if (m_fileNameEdit) {
+        m_fileNameEdit->setFocus();
         if (m_mode == PickerMode::ChooseFolder) {
-            m_fileNameEdit->clear();
+            m_fileNameEdit->selectAll();
         } else {
-            m_fileNameEdit->setFocus();
-            // Typing replaces the name and keeps the extension
-            const int dot = m_defaultName.lastIndexOf('.');
-            m_fileNameEdit->setSelection(0, dot > 0 ? dot : m_defaultName.size());
+            // Typing replaces the name and keeps the extension, all of it for ".tar.gz"
+            const qsizetype suffix = QMimeDatabase().suffixForFileName(m_defaultName).size();
+            const qsizetype dot = suffix > 0 ? m_defaultName.size() - suffix - 1 : m_defaultName.lastIndexOf('.');
+            m_fileNameEdit->setSelection(0, int(dot > 0 ? dot : m_defaultName.size()));
         }
     }
 }
@@ -149,11 +154,11 @@ void FilePickerDialog::setupUi() {
     splitter->setChildrenCollapsible(false);
 
     m_sidebar = new SidebarWidget(this);
+    m_sidebar->hideMenu();
     m_sidebar->setMinimumWidth(160);
     m_sidebar->setMaximumWidth(240);
-    connect(m_sidebar, &SidebarWidget::locationSelected, this, [this](const QString &path) {
-        navigateTo(path);
-    });
+    connect(m_sidebar, &SidebarWidget::locationSelected, this, [this](const QString &path) { navigateTo(path); });
+    connect(m_sidebar, &SidebarWidget::locationInNewTabRequested, this, [this](const QString &path) { navigateTo(path); });   // no tabs here
     splitter->addWidget(m_sidebar);
 
     auto *contentCard = new CardWidget(this);
@@ -164,7 +169,8 @@ void FilePickerDialog::setupUi() {
 
     m_fileView = new FileViewWidget(m_fileModel, m_proxyModel, contentCard);
     m_fileView->setPickerMode(true);
-    m_fileView->setViewMode(ViewMode::IconGrid);
+    m_fileView->setMultipleSelection(false);
+    m_fileView->setViewMode(static_cast<ViewMode>(qBound(0, QSettings().value("picker/viewMode", int(ViewMode::IconGrid)).toInt(), 2)));
     connect(m_fileView, &FileViewWidget::openPathRequested, this, [this](const QString &path) {
         QTimer::singleShot(0, this, [this, path]() {
             if (FileSystemModel::isVirtualPath(path) || QFileInfo(path).isDir()) {
@@ -198,8 +204,11 @@ void FilePickerDialog::setupUi() {
     botVLayout->setContentsMargins(4, 0, 4, 0);
     botVLayout->setSpacing(8);
 
-    // Row 1: File/Folder name input
-    QHBoxLayout *row1 = new QHBoxLayout();
+    // One grid for both rows, so the name and the type line up
+    auto *row1 = new QGridLayout();
+    row1->setHorizontalSpacing(8);
+    row1->setVerticalSpacing(8);
+    row1->setColumnStretch(1, 1);
     QLabel *fnLabel = new QLabel((m_mode == PickerMode::ChooseFolder) ? tr("Folder:") : tr("File name:"), bottomBar);
     fnLabel->setStyleSheet(ThemeManager::css("color: " + QString(ThemeManager::TEXT_PRIMARY) + "; font-weight: 500; min-width: 70px;"));
     m_fileNameEdit = new QLineEdit(bottomBar);
@@ -224,8 +233,8 @@ void FilePickerDialog::setupUi() {
         m_fileNameEdit->clear();
         goToLocation(UserEnvironment::resolveTypedPath(text, baseDir()));
     });
-    row1->addWidget(fnLabel);
-    row1->addWidget(m_fileNameEdit);
+    row1->addWidget(fnLabel, 0, 0);
+    row1->addWidget(m_fileNameEdit, 0, 1);
     botVLayout->addLayout(row1);
 
     // Row 2: Filter combo & Buttons
@@ -244,12 +253,16 @@ void FilePickerDialog::setupUi() {
         "  border: 1px solid " + QString(ThemeManager::BORDER) + ";"
         "  border-radius: 6px;"
         "  padding: 4px 8px;"
-        "  min-width: 220px;"
         "}"
     ));
+    m_filterCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_filterCombo->setMinimumContentsLength(10);
+    m_filterCombo->setMaximumWidth(320);
+    m_filterCombo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 
     connect(m_filterCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int idx) {
         if (idx < 0) return;
+        if (m_ownFilters) { m_proxyModel->setGlobs(m_filterCombo->itemData(idx).toStringList()); return; }
         QString filterData = m_filterCombo->itemData(idx).toString();
         if (filterData.isEmpty()) filterData = m_filterCombo->itemText(idx);
         m_proxyModel->setFileTypeFilter(filterData);
@@ -259,10 +272,10 @@ void FilePickerDialog::setupUi() {
         typeLabel->hide();
         m_filterCombo->hide();
     } else {
-        row2->addWidget(typeLabel);
-        row2->addWidget(m_filterCombo);
+        row1->addWidget(typeLabel, 1, 0);
+        row2->addWidget(m_filterCombo, 10);
     }
-    row2->addStretch();
+    row2->addStretch(1);
 
     m_cancelBtn = new QPushButton(tr("Cancel"), bottomBar);
     m_cancelBtn->setStyleSheet(ThemeManager::css(
@@ -296,7 +309,9 @@ void FilePickerDialog::setupUi() {
 
     row2->addWidget(m_cancelBtn);
     row2->addWidget(m_acceptBtn);
-    botVLayout->addLayout(row2);
+    if (m_mode == PickerMode::ChooseFolder) row1->addLayout(row2, 1, 0, 1, 2);
+    else row1->addLayout(row2, 1, 1);
+    m_choiceRow = row1;
 
     mainLayout->addWidget(bottomBar);
 
@@ -314,13 +329,14 @@ void FilePickerDialog::setupUi() {
     new QShortcut(QKeySequence(Qt::ALT | Qt::Key_Up), this, SLOT(navigateUp()));
     new QShortcut(QKeySequence(Qt::ALT | Qt::Key_Home), this, SLOT(navigateHome()));
     new QShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_N), this, SLOT(createNewFolder()));
-    new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_1), this, [this]() { if (m_fileView) m_fileView->setViewMode(ViewMode::IconGrid); });
-    new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_2), this, [this]() { if (m_fileView) m_fileView->setViewMode(ViewMode::DetailedList); });
-    new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_3), this, [this]() { if (m_fileView) m_fileView->setViewMode(ViewMode::Compact); });
+    new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_1), this, [this]() { m_fileView->setViewMode(ViewMode::IconGrid); QSettings().setValue("picker/viewMode", int(ViewMode::IconGrid)); });
+    new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_2), this, [this]() { m_fileView->setViewMode(ViewMode::DetailedList); QSettings().setValue("picker/viewMode", int(ViewMode::DetailedList)); });
+    new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_3), this, [this]() { m_fileView->setViewMode(ViewMode::Compact); QSettings().setValue("picker/viewMode", int(ViewMode::Compact)); });
 }
 
 void FilePickerDialog::updateNavButtons() {
     const QString dir = m_fileModel->currentDirectory();
+    m_actNewFolder->setEnabled(dir.startsWith('/') && QFileInfo(dir).isWritable());
     if (m_header) m_header->setNavState(!m_backStack.isEmpty(), !m_forwardStack.isEmpty(), dir.startsWith('/') && dir != "/");
 }
 
@@ -463,6 +479,7 @@ void FilePickerDialog::toggleViewMode() {
     } else {
         m_fileView->setViewMode(ViewMode::IconGrid);
     }
+    QSettings().setValue("picker/viewMode", int(m_fileView->viewMode()));
 }
 
 void FilePickerDialog::createNewFolder() {
@@ -627,7 +644,8 @@ QStringList FilePickerDialog::selectedPaths() const {
 }
 
 void FilePickerDialog::setMultipleSelection(bool multiple) {
-    m_multiple = multiple;
+    m_multiple = multiple && m_mode != PickerMode::SaveFile;
+    m_fileView->setMultipleSelection(m_multiple);
 }
 
 bool FilePickerDialog::isMultipleSelection() const {
@@ -645,19 +663,64 @@ void FilePickerDialog::setNameFilters(const QList<QPair<QString, QStringList>> &
         // lists are spelled out; the rest show the caller's own name for the filter.
         const bool spellOut = !globs.isEmpty() && globs.size() <= 6 && !name.contains('(');
         const QString label = spellOut ? QString("%1 (%2)").arg(name, globs.join(' ')) : name;
-        m_filterCombo->addItem(label, globs.isEmpty() ? "*" : globs.join(';'));
+        m_filterCombo->addItem(label, globs);
         m_filterCombo->setItemData(m_filterCombo->count() - 1, globs.join(' '), Qt::ToolTipRole);
     }
     m_filterCombo->setCurrentIndex(qBound(0, currentIndex, m_filterCombo->count() - 1));
     m_filterCombo->show();
     m_filterCombo->blockSignals(false);
-    m_proxyModel->setFileTypeFilter(m_filterCombo->currentData().toString());
+    m_ownFilters = true;
+    m_proxyModel->setGlobs(m_filterCombo->currentData().toStringList());
+}
+
+int FilePickerDialog::currentNameFilter() const {
+    return m_ownFilters ? m_filterCombo->currentIndex() : -1;
+}
+
+void FilePickerDialog::addChoice(const QString &id, const QString &label, const QList<QPair<QString, QString>> &options, const QString &initial) {
+    const int row = m_choiceRow->rowCount();
+    if (options.isEmpty()) {
+        auto *check = new QCheckBox(QString(label).replace('&', "&&"), this);
+        check->setChecked(initial == "true");
+        m_choiceRow->addWidget(check, row, 1);
+        m_choices.append({ id, check });
+        return;
+    }
+    auto *text = new QLabel(label, this);
+    text->setTextFormat(Qt::PlainText);
+    text->setStyleSheet(ThemeManager::css("color: " + QString(ThemeManager::TEXT_SECONDARY) + ";"));
+    auto *combo = new QComboBox(this);
+    combo->setStyleSheet(m_filterCombo->styleSheet());
+    for (const auto &[value, name] : options) combo->addItem(name, value);
+    combo->setCurrentIndex(qMax(0, combo->findData(initial)));
+    m_choiceRow->addWidget(text, row, 0);
+    m_choiceRow->addWidget(combo, row, 1, Qt::AlignLeft);
+    m_choices.append({ id, combo });
+}
+
+QList<QPair<QString, QString>> FilePickerDialog::choices() const {
+    QList<QPair<QString, QString>> out;
+    for (const auto &[id, w] : m_choices) {
+        if (auto *check = qobject_cast<QCheckBox*>(w)) out.append({ id, check->isChecked() ? "true" : "false" });
+        else out.append({ id, static_cast<QComboBox*>(w)->currentData().toString() });
+    }
+    return out;
+}
+
+void FilePickerDialog::cancel() {
+    for (QMenu *menu : findChildren<QMenu*>()) if (menu->isVisible()) menu->close();
+    for (QDialog *open : findChildren<QDialog*>()) if (open->isVisible()) open->reject();
+    reject();
 }
 
 void FilePickerDialog::setAcceptLabel(const QString &label) {
     QString text = label;
-    text.remove('_');   // GTK mnemonics mean nothing here
-    if (!text.isEmpty() && m_acceptBtn) m_acceptBtn->setText(text);
+    static const QRegularExpression mnemonic("_(.)");
+    text.replace(mnemonic, "\\1");   // GTK mnemonics mean nothing here; "__" is a real underscore
+    if (text.isEmpty()) return;
+    const QString shown = m_acceptBtn->fontMetrics().elidedText(text, Qt::ElideRight, 200);
+    if (shown != text) m_acceptBtn->setToolTip(text);
+    m_acceptBtn->setText(QString(shown).replace('&', "&&"));
 }
 
 void FilePickerDialog::setFilter(const QString &filter) {

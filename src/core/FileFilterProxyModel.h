@@ -2,6 +2,7 @@
 
 #include <QSortFilterProxyModel>
 #include <QRegularExpression>
+#include <QSet>
 
 class FileFilterProxyModel : public QSortFilterProxyModel {
     Q_OBJECT
@@ -19,6 +20,8 @@ public:
 
     void setNameFilters(const QStringList &filters);
     QStringList nameFilters() const;
+    // Patterns taken as they are ("Makefile", "my *.txt"); none, or a "*", shows everything.
+    void setGlobs(const QStringList &globs);
     void setFileTypeFilter(const QString &filterString);
     QString fileTypeFilter() const;
 
@@ -42,6 +45,8 @@ private:
     bool m_directoriesOnly = false;
     QRegularExpression m_regex;
     QStringList m_nameFilters;
-    QList<QRegularExpression> m_nameRegexes;
+    void addGlob(const QString &glob);
+    QSet<QString> m_suffixes;                    // "*.png" and friends, lower case: no regex needed
+    QList<QRegularExpression> m_nameRegexes;     // every other pattern
     QString m_rawFilterString;
 };

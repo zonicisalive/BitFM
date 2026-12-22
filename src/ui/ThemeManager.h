@@ -59,6 +59,7 @@ public:
     static void applyTheme(QApplication &app);
     void setTheme(AppTheme theme);
     void setThemeByName(const QString &name);
+    void reload();                             // the theme another BitFM process has saved since
     AppTheme currentTheme() const;
     QString currentThemeName() const;
     static QStringList availableThemes();

@@ -43,9 +43,26 @@ bool FileFilterProxyModel::directoriesOnly() const {
     return m_directoriesOnly;
 }
 
+void FileFilterProxyModel::addGlob(const QString &glob) {
+    static const QRegularExpression special("[*?\\[\\]]");
+    if (glob.startsWith("*.") && !glob.mid(2).contains(special)) m_suffixes.insert(glob.mid(1).toLower());
+    else m_nameRegexes.append(QRegularExpression(QRegularExpression::wildcardToRegularExpression(glob, QRegularExpression::NonPathWildcardConversion),
+                                                 QRegularExpression::CaseInsensitiveOption));
+}
+
+void FileFilterProxyModel::setGlobs(const QStringList &globs) {
+    m_nameFilters = globs;
+    m_nameRegexes.clear();
+    m_suffixes.clear();
+    if (!globs.contains("*") && !globs.contains("*.*")) for (const QString &g : globs) addGlob(g);
+    invalidate();
+    emit filterChanged(rowCount(), sourceModel() ? sourceModel()->rowCount() : 0);
+}
+
 void FileFilterProxyModel::setNameFilters(const QStringList &filters) {
     m_nameFilters = filters;
     m_nameRegexes.clear();
+    m_suffixes.clear();
     bool matchAll = false;
     for (const QString &f : filters) {
         for (QString part : f.split(QRegularExpression("[;,\\s]+"), Qt::SkipEmptyParts)) {
@@ -53,12 +70,11 @@ void FileFilterProxyModel::setNameFilters(const QStringList &filters) {
             if (part == "*" || part == "*.*") { matchAll = true; break; }
             if (part.startsWith('.')) part.prepend('*');      // ".txt" -> "*.txt"
             else if (!part.contains('*') && !part.contains('?')) part.prepend("*."); // "txt" -> "*.txt"
-            m_nameRegexes.append(QRegularExpression(QRegularExpression::wildcardToRegularExpression(part),
-                                                    QRegularExpression::CaseInsensitiveOption));
+            addGlob(part);
         }
         if (matchAll) break;
     }
-    if (matchAll) m_nameRegexes.clear();
+    if (matchAll) { m_nameRegexes.clear(); m_suffixes.clear(); }
     invalidate();
     int total = sourceModel() ? sourceModel()->rowCount() : 0;
     emit filterChanged(rowCount(), total);
@@ -127,9 +143,11 @@ bool FileFilterProxyModel::accepts(const QModelIndex &index) const {
     QString fileName = index.data(Qt::DisplayRole).toString();
 
     // Check file extension / type filter if active
-    if (!m_nameRegexes.isEmpty()) {
+    if (!m_nameRegexes.isEmpty() || !m_suffixes.isEmpty()) {
         bool any = false;
-        for (const QRegularExpression &rx : m_nameRegexes) {
+        const QString lower = fileName.toLower();
+        for (qsizetype dot = lower.indexOf('.'); dot >= 0 && !any; dot = lower.indexOf('.', dot + 1)) any = m_suffixes.contains(lower.mid(dot));
+        if (!any) for (const QRegularExpression &rx : m_nameRegexes) {
             if (rx.match(fileName).hasMatch()) { any = true; break; }
         }
         if (!any) return false;

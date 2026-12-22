@@ -2,8 +2,10 @@
 
 #include <QObject>
 #include <QDBusAbstractAdaptor>
+#include <QDBusMessage>
 #include <QDBusObjectPath>
 #include <QVariantMap>
+#include <functional>
 
 class PortalFileChooserAdaptor : public QDBusAbstractAdaptor {
     Q_OBJECT
@@ -16,26 +18,19 @@ public:
     uint version() const { return 3; }
 
 public slots:
-    uint OpenFile(const QDBusObjectPath &handle,
-                  const QString &app_id,
-                  const QString &parentWindow,
-                  const QString &title,
-                  const QVariantMap &options,
-                  QVariantMap &results);
+    // Each answers later, when its own dialog closes, so applications never wait for one another.
+    uint OpenFile(const QDBusObjectPath &handle, const QString &app_id, const QString &parentWindow,
+                  const QString &title, const QVariantMap &options, const QDBusMessage &message, QVariantMap &results);
+    uint SaveFile(const QDBusObjectPath &handle, const QString &app_id, const QString &parentWindow,
+                  const QString &title, const QVariantMap &options, const QDBusMessage &message, QVariantMap &results);
+    uint SaveFiles(const QDBusObjectPath &handle, const QString &app_id, const QString &parentWindow,
+                   const QString &title, const QVariantMap &options, const QDBusMessage &message, QVariantMap &results);
 
-    uint SaveFile(const QDBusObjectPath &handle,
-                  const QString &app_id,
-                  const QString &parentWindow,
-                  const QString &title,
-                  const QVariantMap &options,
-                  QVariantMap &results);
-
-    uint SaveFiles(const QDBusObjectPath &handle,
-                   const QString &app_id,
-                   const QString &parent_window,
-                   const QString &title,
-                   const QVariantMap &options,
-                   QVariantMap &results);
+private:
+    // Fills in the results once accepted; false means there is nothing to return after all.
+    using Answer = std::function<bool(QVariantMap &results)>;
+    void ask(class FilePickerDialog *dlg, const QDBusObjectPath &handle, const QString &parentWindow, const QString &title,
+             const QVariantMap &options, const QDBusMessage &message, const Answer &answer);
 };
 
 // org.freedesktop.impl.portal.Request: lets xdg-desktop-portal close our dialog when the caller goes away

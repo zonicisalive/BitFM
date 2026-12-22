@@ -13,6 +13,7 @@ public:
     explicit SidebarWidget(QWidget *parent = nullptr);
 
     void highlightPath(const QString &path);
+    void hideMenu();     // file dialogs: its entries belong to the main window
     void addBookmark(const QString &path, const QString &customTitle = QString());
     int bookmarkFolders(const QList<QUrl> &urls);   // returns how many were added
 
@@ -25,6 +26,7 @@ signals:
 
 protected:
     void paintEvent(QPaintEvent *event) override;
+    void showEvent(QShowEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private slots:
@@ -34,6 +36,8 @@ private slots:
 private:
     void setupUi();
     void populateAll();
+    QString m_highlighted;       // survives the rebuilds when devices or tags change
+    class QToolButton *m_menuBtn = nullptr;
     void populateBookmarks();
     void populatePlaces();
     void populateTags();

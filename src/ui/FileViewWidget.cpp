@@ -582,6 +582,8 @@ FileViewWidget::FileViewWidget(FileSystemModel *model, FileFilterProxyModel *pro
             "}"
         ).arg("transparent", ThemeManager::TEXT_PRIMARY, ThemeManager::BG_HOVER, ThemeManager::BG_SELECTION, ThemeManager::ON_SELECTION)));
 
+        m_compactView->setStyleSheet("QListView { background-color: transparent; }");    // the card's rounded corners show through
+
         m_tableView->viewport()->update();
         m_listView->viewport()->update();
     };
@@ -1102,7 +1104,9 @@ void FileViewWidget::updateEmptyState() {
             const QString here = m_sourceModel->currentDirectory();
             QString archive;
             const bool reading = Archive::splitPath(here, &archive) && ArchiveCache::instance().state(archive) == ArchiveCache::Loading;
-            m_emptyStateText->setText(reading ? tr("Reading the archive…") : m_sourceModel->isSearching() ? tr("No matching items found") : tr("This folder is empty"));
+            m_emptyStateText->setText(reading ? tr("Reading the archive…") : m_sourceModel->isSearching() ? tr("No matching items found")
+                                      : m_sourceModel->rowCount() == 0 ? (here == "recent:" ? tr("No recent files") : tr("This folder is empty"))
+                                      : m_proxyModel->directoriesOnly() ? tr("No folders in here") : tr("No files of this type in here"));
         } else {
             m_emptyStateText->setText(tr("No matching items found"));
         }
@@ -1187,6 +1191,11 @@ QStringList FileViewWidget::selectedPaths() const {
     return paths;
 }
 
+void FileViewWidget::setMultipleSelection(bool multiple) {
+    for (QAbstractItemView *v : { static_cast<QAbstractItemView*>(m_tableView), static_cast<QAbstractItemView*>(m_compactView), static_cast<QAbstractItemView*>(m_listView) })
+        v->setSelectionMode(multiple ? QAbstractItemView::ExtendedSelection : QAbstractItemView::SingleSelection);
+}
+
 void FileViewWidget::selectAll() {
     if (m_viewMode == ViewMode::DetailedList && m_tableView) m_tableView->selectAll();
     else if (m_viewMode == ViewMode::Compact && m_compactView) m_compactView->selectAll();
@@ -1254,6 +1263,7 @@ void FileViewWidget::selectFiles(const QStringList &filePaths) {
             if (!firstFoundIndex.isValid()) {
                 firstFoundIndex = proxyIdx;
             }
+            if (view->selectionMode() == QAbstractItemView::SingleSelection) break;
         }
     }
 
