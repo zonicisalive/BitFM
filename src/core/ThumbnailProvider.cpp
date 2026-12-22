@@ -129,6 +129,10 @@ private:
     ThumbnailProvider *m_provider;
 };
 
+// KB of thumbnails held for the folder on show. Must cover a large screen full of large ones,
+// or they would push each other out and be loaded again without end.
+static constexpr int kRoom = 64 * 1024;
+
 ThumbnailProvider& ThumbnailProvider::instance() {
     static ThumbnailProvider provider;
     return provider;
@@ -138,11 +142,12 @@ ThumbnailProvider::ThumbnailProvider(QObject *parent)
     : QObject(parent)
 {
     m_threadPool.setMaxThreadCount(2);
-    m_memoryCache.setMaxCost(300);
+    m_memoryCache.setMaxCost(kRoom);
 
     connect(this, &ThumbnailProvider::thumbnailReady, this, [this](const QString &filePath, const QIcon &icon) {
         QMutexLocker locker(&m_mutex);
-        m_memoryCache.insert(filePath, new QIcon(icon));
+        const QSize size = icon.actualSize(QSize(1024, 1024));
+        m_memoryCache.insert(filePath, new QIcon(icon), qMax(1, size.width() * size.height() * 4 / 1024));
         m_pendingRequests.remove(filePath);
     }, Qt::DirectConnection);
 }
@@ -166,6 +171,9 @@ bool ThumbnailProvider::isRequested(const QString &filePath) const {
 void ThumbnailProvider::cancelAllRequests() {
     QMutexLocker locker(&m_mutex);
     m_pendingRequests.clear();
+    // Another folder is opening: keep the latest few, for going back, and let the rest go.
+    m_memoryCache.setMaxCost(kRoom / 8);
+    m_memoryCache.setMaxCost(kRoom);
 }
 
 bool ThumbnailProvider::isSupportedMime(const QString &mimeType) {

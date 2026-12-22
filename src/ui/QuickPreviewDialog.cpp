@@ -19,6 +19,7 @@
 #include <QRegularExpression>
 #include <QThreadPool>
 #include "AppLauncher.h"
+#include "MemoryTrim.h"
 #include "Archive.h"
 #include <QLocale>
 #include <QTextDocument>
@@ -93,6 +94,17 @@ void QuickPreviewDialog::fitToScreen() {
 void QuickPreviewDialog::showEvent(QShowEvent *event) {
     fitToScreen();
     QDialog::showEvent(event);
+}
+
+// The dialog is kept for the next preview; the picture in it, tens of megabytes, is not.
+void QuickPreviewDialog::hideEvent(QHideEvent *event) {
+    QDialog::hideEvent(event);
+    if (event->spontaneous()) return;      // minimised or on another workspace: it comes back as it was
+    m_currentFilePath.clear();             // a page or frame still loading is no longer wanted
+    m_source = QPixmap();
+    m_imagePreview->clear();
+    m_textPreview->clear();
+    MemoryTrim::soon();
 }
 
 // Keep the source and refit it to whatever size the preview label has now.

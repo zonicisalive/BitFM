@@ -11,6 +11,9 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QThreadPool>
+#include <QApplication>
+#include <QSocketNotifier>
+#include <QWidget>
 #include <unistd.h>
 
 DeviceManager& DeviceManager::instance() {
@@ -21,24 +24,42 @@ DeviceManager& DeviceManager::instance() {
 DeviceManager::DeviceManager(QObject *parent)
     : QObject(parent)
 {
-    refresh();
+    // Plugging in a drive adds a node to /dev, a phone one under /dev/bus/usb, and mounting changes
+    // the mount table, so there is no need to keep asking. Labels and phone volumes turn up a
+    // little after the node does: look again shortly afterwards.
+    for (int i = 0; i < 3; ++i) {
+        m_settle[i].setSingleShot(true);
+        m_settle[i].setInterval(i == 0 ? 300 : i == 1 ? 2000 : 6000);
+        connect(&m_settle[i], &QTimer::timeout, this, &DeviceManager::refresh);
+    }
+    QStringList watched = { "/dev", "/media", "/run/media/" + UserEnvironment::realUserName(), QString("/run/user/%1/gvfs").arg(getuid()), "/dev/bus/usb" };
+    for (const QString &bus : QDir("/dev/bus/usb").entryList(QDir::Dirs | QDir::NoDotAndDotDot)) watched << "/dev/bus/usb/" + bus;
+    for (const QString &dir : std::as_const(watched)) if (QDir(dir).exists()) m_watcher.addPath(dir);
+    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, &DeviceManager::somethingChanged);
 
-    // Periodic poll every 3 seconds to detect hotplugged USB drives and Android phones
-    connect(&m_pollTimer, &QTimer::timeout, this, &DeviceManager::refresh);
-    m_pollTimer.start(3000);
-
-    // Watch /media and /run/media for kernel udev mount events
-    QString user = UserEnvironment::realUserName();
-    QString mediaUser = QString("/run/media/%1").arg(user);
-    QString gvfsPath = QString("/run/user/%1/gvfs").arg(getuid());
-
-    for (const QString &dir : QStringList({ QString("/media"), mediaUser, gvfsPath })) {
-        if (QDir(dir).exists()) {
-            m_watcher.addPath(dir);
-        }
+    m_mounts.setFileName("/proc/self/mounts");
+    if (m_mounts.open(QIODevice::ReadOnly | QIODevice::Unbuffered)) {
+        auto *notifier = new QSocketNotifier(m_mounts.handle(), QSocketNotifier::Exception, this);   // the kernel flags every change
+        connect(notifier, &QSocketNotifier::activated, this, &DeviceManager::somethingChanged);
     }
 
-    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, &DeviceManager::refresh);
+    // Free space, and phones opened by other programs, announce nothing: look now and then, but
+    // only while someone is using the window.
+    m_pollTimer.setInterval(20000);
+    connect(&m_pollTimer, &QTimer::timeout, this, &DeviceManager::refresh);
+    auto follow = [this](Qt::ApplicationState state) {
+        if (state != Qt::ApplicationActive) { m_pollTimer.stop(); return; }
+        if (!m_pollTimer.isActive()) { m_pollTimer.start(); refresh(); }
+    };
+    connect(qApp, &QGuiApplication::applicationStateChanged, this, follow);
+    if (QGuiApplication::applicationState() == Qt::ApplicationActive) m_pollTimer.start();
+    refresh();
+}
+
+void DeviceManager::somethingChanged() {
+    // With no window there is nobody to show it to; the next one looks for itself.
+    for (const QWidget *w : QApplication::topLevelWidgets())
+        if (w->isVisible()) { for (QTimer &t : m_settle) t.start(); return; }
 }
 
 QList<StorageDevice> DeviceManager::devices() const {
@@ -50,7 +71,7 @@ QList<StorageDevice> DeviceManager::networkMounts() const {
 }
 
 void DeviceManager::refresh() {
-    if (m_isScanning) return;
+    if (m_isScanning) { m_scanAgain = true; return; }
     m_isScanning = true;
 
     uid_t uid = getuid();
@@ -263,6 +284,7 @@ void DeviceManager::refresh() {
                 m_networkMounts = std::move(newNetwork);
                 emit devicesChanged();
             }
+            if (std::exchange(m_scanAgain, false)) refresh();
         });
     });
 }

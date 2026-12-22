@@ -3,6 +3,9 @@
 #include <QDBusArgument>
 #include "FilePickerDialog.h"
 #include "AppSettings.h"
+#include "MemoryTrim.h"
+#include "ThumbnailProvider.h"
+#include <QPixmapCache>
 #include "ThemeManager.h"
 #include <QDateTime>
 #include <QSettings>
@@ -207,10 +210,14 @@ private:
 
 // A dialog can be closed from outside while a question or menu of its own is still on the stack;
 // wait until only the main loop is running before taking it apart.
-static void deleteWhenIdle(QObject *object) {
-    QTimer::singleShot(50, object, [object]() {
-        if (QThread::currentThread()->loopLevel() > 1) deleteWhenIdle(object);
-        else delete object;
+static void deleteWhenIdle(FilePickerDialog *dlg) {
+    QTimer::singleShot(50, dlg, [dlg]() {
+        if (QThread::currentThread()->loopLevel() > 1) { deleteWhenIdle(dlg); return; }
+        delete dlg;
+        for (const QWidget *w : QApplication::topLevelWidgets()) if (qobject_cast<const FilePickerDialog*>(w)) return;
+        QPixmapCache::clear();             // the service may now sit idle for days
+        ThumbnailProvider::instance().clearCache();
+        MemoryTrim::soon();
     });
 }
 

@@ -19,6 +19,7 @@
 #include <QDBusInterface>
 #include <QDBusConnectionInterface>
 #include "MainWindow.h"
+#include "MemoryTrim.h"
 #include "FileViewWidget.h"
 #include "PaneWidget.h"
 #include "QuickPreviewDialog.h"
@@ -53,6 +54,7 @@ static bool waitForDisplay(int seconds) {
 }
 
 int main(int argc, char *argv[]) {
+    MemoryTrim::setup();
     // Set Linux kernel process name
     prctl(PR_SET_NAME, "bitfm", 0, 0, 0);
 

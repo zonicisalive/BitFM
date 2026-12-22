@@ -40,6 +40,7 @@ SidebarWidget::SidebarWidget(QWidget *parent)
 
     connect(&TagManager::instance(), &TagManager::tagsChanged, this, &SidebarWidget::populateAll);
     connect(&DeviceManager::instance(), &DeviceManager::devicesChanged, this, &SidebarWidget::populateAll);
+    DeviceManager::instance().refresh();      // what is known may date from the last window
     connect(&ThemeManager::instance(), &ThemeManager::iconThemeChanged, this, &SidebarWidget::populateAll);   // fallback icons were picked per theme
 }
 

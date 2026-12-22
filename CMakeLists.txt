@@ -29,6 +29,7 @@ include_directories(
 
 set(CORE_SOURCES
     src/core/VfsTypes.h
+    src/core/MemoryTrim.h
     src/core/FileSystemModel.h
     src/core/FileSystemModel.cpp
     src/core/FileOperations.h

@@ -19,6 +19,7 @@ public:
     void requestThumbnail(const QString &filePath, const QString &mimeType);
     bool isRequested(const QString &filePath) const;
     void cancelAllRequests();
+    void clearCache() { QMutexLocker locker(&m_mutex); m_memoryCache.clear(); }
 
     static bool isSupportedMime(const QString &mimeType);
     static QString getCanonicalUri(const QString &filePath);

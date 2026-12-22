@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QFile>
 #include <QObject>
 #include <QString>
 #include <QList>
@@ -58,13 +59,14 @@ private:
     explicit DeviceManager(QObject *parent = nullptr);
     ~DeviceManager() override = default;
 
-    void scanBlockDevices();
-    void scanGvfsMounts();
-    void scanStorageInfo();
+    void somethingChanged();
 
     QList<StorageDevice> m_devices;
     QList<StorageDevice> m_networkMounts;
     QTimer m_pollTimer;
     QFileSystemWatcher m_watcher;
     bool m_isScanning = false;
+    bool m_scanAgain = false;
+    QTimer m_settle[3];
+    QFile m_mounts;
 };

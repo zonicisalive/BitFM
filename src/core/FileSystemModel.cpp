@@ -1,4 +1,7 @@
 #include "FileSystemModel.h"
+#include "MemoryTrim.h"
+#include <QHash>
+#include <QSet>
 #include "Archive.h"
 #include "AppSettings.h"
 #include "TagManager.h"
@@ -768,6 +771,21 @@ void FileSystemModel::cancelSearch() {
     }
 }
 
+// Thousands of rows say the same few things (kind, permissions), so they share one string each.
+static QString shared(const QString &text) {
+    thread_local QSet<QString> known;
+    if (known.size() > 2000) known.clear();
+    return *known.insert(text);
+}
+
+// Kind names come out of translated XML files; ask for each only once.
+static QString commentOf(const QMimeType &mime) {
+    thread_local QHash<QString, QString> known;
+    auto it = known.constFind(mime.name());
+    if (it == known.constEnd()) it = known.insert(mime.name(), mime.comment().isEmpty() ? mime.name() : mime.comment());
+    return *it;
+}
+
 FileItem FileSystemModel::makeItem(const QFileInfo &info, const QMimeDatabase &db, bool countHidden) {
     FileItem item;
     item.name = info.fileName();
@@ -779,7 +797,7 @@ FileItem FileSystemModel::makeItem(const QFileInfo &info, const QMimeDatabase &d
     item.isReadable = info.isReadable();
     item.isWritable = info.isWritable();
     item.lastModified = info.lastModified();
-    item.permissionsString = permissionString(info.permissions());
+    item.permissionsString = shared(permissionString(info.permissions()));
 
     if (item.isSymlink) {
         item.symlinkTarget = info.symLinkTarget();
@@ -796,10 +814,10 @@ FileItem FileSystemModel::makeItem(const QFileInfo &info, const QMimeDatabase &d
         item.mimeComment = tr("Folder");
     } else {
         item.sizeBytes = info.size();
-        item.formattedSize = FileItem::formatFileSize(item.sizeBytes);
+        item.formattedSize = shared(FileItem::formatFileSize(item.sizeBytes));
         const QMimeType mime = db.mimeTypeForFile(info);
-        item.mimeTypeName = mime.name();
-        item.mimeComment = mime.comment().isEmpty() ? mime.name() : mime.comment();
+        item.mimeTypeName = shared(mime.name());
+        item.mimeComment = commentOf(mime);
     }
     return item;
 }
@@ -963,7 +981,9 @@ void FileSystemModel::refresh() {
 
 void FileSystemModel::adopt(QVector<FileItem> items) {
     beginResetModel();
+    MemoryTrim::soon();       // the rows before, and whatever loading these took
     m_items = std::move(items);
+    m_items.squeeze();
     m_fileCount = m_folderCount = 0;
     m_totalSize = 0;
     for (const FileItem &item : std::as_const(m_items)) {
