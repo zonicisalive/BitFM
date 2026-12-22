@@ -4,31 +4,61 @@
 //   cmake --build build --target features_test && build/features_test
 #include <QApplication>
 #include <QAbstractItemView>
+#include <QClipboard>
 #include <QHeaderView>
+#include <QMimeData>
+#include <QSettings>
+#include <QTextEdit>
 #include <QInputDialog>
 #include <QLineEdit>
+#include <QImageReader>
+#include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
+#include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTableView>
+#include <QTableWidget>
+#include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#include <QToolTip>
 #include <cstdio>
+#include <dirent.h>
+#include <fcntl.h>
+#include <thread>
+#include <unistd.h>
 #include <sys/stat.h>
+#include "AccessibleNames.h"
+#include "ActionRegistry.h"
+#include "AppLauncher.h"
 #include "AppSettings.h"
 #include "Archive.h"
+#include "BatchRenameDialog.h"
 #include "ConflictResolutionDialog.h"
 #include "CustomActions.h"
+#include "DeviceManager.h"
 #include "DirectoryViewTab.h"
+#include "FileInspectorWidget.h"
 #include "FileOperations.h"
+#include "FilePickerDialog.h"
+#include "FileViewWidget.h"
+#include "HeaderBar.h"
+#include "GitStatusProvider.h"
 #include "MainWindow.h"
 #include "PaneWidget.h"
+#include "QuickPreviewDialog.h"
+#include "Sandbox.h"
 #include "SearchBarWidget.h"
+#include "TagManager.h"
+#include "TerminalDrawerWidget.h"
+#include "ThumbnailProvider.h"
 #include "Translation.h"
 #include "UndoManager.h"
+#include "UserEnvironment.h"
 
 static int fails = 0;
 #define CHECK(c) do { const bool ok_ = (c); printf("%s line %d: %s\n", ok_ ? "ok  " : "FAIL", __LINE__, #c); fails += !ok_; } while (0)
@@ -46,6 +76,7 @@ static bool there(const QString &path) { return QFileInfo::exists(path) || QFile
 static QStringList names(const QString &dir) { return QDir(dir).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden, QDir::Name); }
 static void settle() { JobQueue::instance().waitUntilIdle(); QTest::qWait(60); }
 
+static bool skipErrors = false;
 static void answerDialogs() {
     QWidget *modal = QApplication::activeModalWidget();
     if (auto *conflict = qobject_cast<ConflictResolutionDialog*>(modal)) {
@@ -58,6 +89,7 @@ static void answerDialogs() {
         input->accept();
     } else if (auto *box = qobject_cast<QMessageBox*>(modal)) {
         lastBox = box->text();
+        if (skipErrors) for (QAbstractButton *b : box->buttons()) if (b->text().remove('&').startsWith("Skip")) { b->click(); return; }
         if (auto *yes = box->button(QMessageBox::Yes)) yes->click(); else box->reject();
     }
 }
@@ -390,6 +422,364 @@ static void customActions() {
     CHECK(QTest::qWaitFor([&] { return there(home + "/list/c.png.done"); }, 3000));
 }
 
+static bool sh(const QString &dir, const QString &script) {
+    QProcess p;
+    p.setWorkingDirectory(dir);
+    p.start("sh", { "-ec", script });
+    return p.waitForFinished(20000) && p.exitCode() == 0;
+}
+
+// Opens a named pipe's other end after a while, so that a reader stuck on it does not hang the test.
+static qint64 msWithPipe(const QString &pipe, const std::function<void()> &use) {
+    std::thread rescue([pipe]() { usleep(1500 * 1000); const int fd = open(qPrintable(pipe), O_RDWR | O_NONBLOCK); usleep(300 * 1000); if (fd >= 0) close(fd); });
+    QElapsedTimer t;
+    t.start();
+    use();
+    const qint64 ms = t.elapsed();
+    rescue.join();
+    return ms;
+}
+
+// What someone else's folder, file or archive can do just by being looked at.
+static void security() {
+    const QString d = home + "/sec", hit = d + "/HIT";
+    put(d + "/evil", QString("#!/bin/sh\necho x >> '%1'\ncat\n").arg(hit).toUtf8());
+    chmod(qPrintable(d + "/evil"), 0755);
+    const QString make = "git init -q $R; cd $R; git config user.name t; git config user.email t@t; echo a > f; echo '* filter=x' > .gitattributes;"
+                         "git add .; git commit -qm one; echo b > f; touch -d '1 hour ago' f;";
+    const QString driver = QString("printf '[filter \"x\"]\\n clean = %1/evil\\n' ").arg(d);
+    auto scan = [&](const QString &name) {
+        const QString repo = d + "/" + name;
+        GitStatusProvider::instance().requestGitStatus(repo);
+        (void)QTest::qWaitFor([&] { return GitStatusProvider::instance().isGitRepository(repo) || there(hit); }, 1500);
+        QTest::qWait(200);
+        return !there(hit);
+    };
+    auto fresh = [&] { QFile::remove(hit); };
+    CHECK(sh(d, "R=plain;" + make + "git mv .gitattributes 'a -> b'; echo n > 'new \"q\" é'"));
+    CHECK(scan("plain") && GitStatusProvider::instance().isGitRepository(d + "/plain"));
+    CHECK(GitStatusProvider::instance().getFileState(d + "/plain/f") == GitFileState::Modified);
+    CHECK(GitStatusProvider::instance().getFileState(d + "/plain/a -> b") == GitFileState::Renamed);
+    CHECK(GitStatusProvider::instance().getFileState(d + "/plain/new \"q\" é") == GitFileState::Untracked);
+    CHECK(sh(d, "R=direct;" + make + driver + ">> .git/config") && scan("direct"));
+    fresh(); CHECK(sh(d, "R=included;" + make + driver + "> .git/more; git config include.path more") && scan("included"));
+    fresh(); CHECK(sh(d, "R=worktree;" + make + "git config extensions.worktreeConfig true;" + driver + "> .git/config.worktree") && scan("worktree"));
+    fresh(); CHECK(sh(d, "R=outer;" + make + "(R=inner;" + make + "); git -c protocol.file.allow=always add inner 2>/dev/null; git commit -qm two;"
+                         "cd inner; echo zz > f;" + driver + ">> .git/config") && scan("outer"));
+    fresh();
+
+    // A file name completed with Tab is a name, not a command.
+    put(d + "/term/a;touch HIT;b c");
+    TerminalDrawerWidget term;
+    term.setDirectory(d + "/term");
+    QLineEdit *line = term.findChild<QLineEdit*>();
+    line->setText("ls a");
+    QTest::keyClick(line, Qt::Key_Tab);
+    CHECK(line->text() != "ls a");
+    QTest::keyClick(line, Qt::Key_Return);
+    QTest::qWait(500);
+    CHECK(!there(d + "/term/HIT") && names(d + "/term").size() == 1);
+
+    // Programs ask before they run.
+    QFile::copy("/usr/bin/env", d + "/invoice");
+    chmod(qPrintable(d + "/invoice"), 0755);
+    lastBox.clear();
+    CHECK(!AppLauncher::instance().openPath(d + "/invoice") && lastBox.contains("invoice"));
+
+    // Names are text, never markup: markup in a label can load any file on the disk.
+    const QString odd = d + "/<img src=\"&#47;dev&#47;null\"><b>x.txt";
+    put(odd, "hello");
+    FileInspectorWidget inspector;
+    inspector.show();
+    inspector.inspectItem(odd);
+    QuickPreviewDialog preview;
+    preview.previewFile(odd);
+    preview.show();
+    int shown = 0, rich = 0;
+    for (QWidget *w : { static_cast<QWidget*>(&inspector), static_cast<QWidget*>(&preview) })
+        for (QLabel *l : w->findChildren<QLabel*>()) if (l->text().contains("<b>x")) { ++shown; rich += l->textFormat() != Qt::PlainText; }
+    CHECK(shown >= 3 && rich == 0);
+    QToolTip::showText(QPoint(5, 5), odd, &inspector);
+    rich = 1;
+    for (QWidget *w : QApplication::topLevelWidgets()) if (w->inherits("QTipLabel")) rich = static_cast<QLabel*>(w)->textFormat() != Qt::PlainText;
+    CHECK(rich == 0);
+    QToolTip::hideText();
+
+    // A pipe with a document's name never answers; the window must not wait for it.
+    const QString pipe = d + "/notes.txt";
+    mkfifo(qPrintable(pipe), 0600);
+    CHECK(msWithPipe(pipe, [&] { inspector.inspectItem(pipe); }) < 1000);
+    CHECK(msWithPipe(pipe, [&] { preview.previewFile(pipe); }) < 1000);
+    put(d + "/pic.svg", QString("<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='9' height='9'>"
+                                "<image xlink:href='%1' width='9' height='9'/></svg>").arg(pipe).toUtf8());
+    CHECK(msWithPipe(pipe, [&] { inspector.inspectItem(d + "/pic.svg"); preview.previewFile(d + "/pic.svg"); }) < 1000);
+
+    // Archives cannot write outside the folder they are unpacked into.
+    CHECK(sh(d, "mkdir in out; cd in; echo bad > ../escaped; ln -s ../.. up; tar -cPf ../a.tar ../escaped up;"
+                "rm up; mkdir up; echo bad > up/escaped2; tar -rPf ../a.tar up/escaped2; rm ../escaped"));
+    FileOperations().extractArchives({ d + "/a.tar" }, d + "/out", true, nullptr);
+    settle();
+    CHECK(!there(d + "/escaped") && !there(d + "/escaped2") && !there(home + "/escaped2") && !there(d + "/out/escaped2"));
+
+    // A drawing that uses its parts ten times over, seven levels deep; an ordinary one still shows.
+    QByteArray bomb = "<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='9' height='9'><g id='a0'><rect width='1' height='1'/></g>";
+    for (int i = 1; i <= 7; ++i) bomb += "<g id='a" + QByteArray::number(i) + "'>" + QByteArray("<use xlink:href='#a" + QByteArray::number(i - 1) + "'/>").repeated(10) + "</g>";
+    put(d + "/bomb.svg", bomb + "</svg>");
+    put(d + "/fine.svg", "<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='9' height='9'><defs><linearGradient id='g'><stop offset='0' stop-color='red'/></linearGradient>"
+                         "<g id='r'><rect width='9' height='9' fill='url(#g)'/></g></defs><use xlink:href='#r'/></svg>");
+    auto safe = [&](const QString &name) { QImageReader r(d + "/" + name); return ThumbnailProvider::isSelfContained(r); };
+    CHECK(!safe("bomb.svg") && !safe("pic.svg") && safe("fine.svg"));
+
+    // Packing a folder keeps its links as links.
+    put(d + "/private", "TOPSECRET"); put(d + "/pack/x"); QFile::link(d + "/private", d + "/pack/readme"); QFile::link("x", d + "/pack/near");
+    for (const char *kind : { "zip", "7z", "tar.gz" }) {
+        const QString to = d + "/p." + kind, dir = d + "/un-" + kind;
+        QDir().mkpath(dir);
+        FileOperations().compressFiles({ d + "/pack" }, to, QString(), nullptr); settle();
+        FileOperations().extractArchives({ to }, dir, false, nullptr); settle();
+        CHECK(there(to) && get(dir + "/pack/x") == "x" && QFileInfo(dir + "/pack/near").isSymLink());
+        CHECK(!there(dir + "/pack/readme") || QFileInfo(dir + "/pack/readme").isSymLink());
+    }
+    mkfifo(qPrintable(d + "/pack/pipe"), 0600);
+    FileOperations().compressFiles({ d + "/pack" }, d + "/pipe.7z", QString(), nullptr); settle();
+    CHECK(!there(d + "/pipe.7z"));
+
+    // The tools see the file they are given and nothing else.
+    if (Sandbox::isAvailable()) {
+        const auto [tool, args] = Sandbox::wrap("cat", { d + "/private" }, { d + "/fine.svg" });
+        QProcess p; p.start(tool, args); p.waitForFinished(5000);
+        CHECK(p.exitCode() != 0 && !p.readAllStandardOutput().contains("TOPSECRET"));
+        QByteArray seen;
+        CHECK(Sandbox::run("cat", { d + "/fine.svg" }, d + "/fine.svg", {}, 5000, &seen) && seen.contains("linearGradient"));
+    } else printf("skip  no bubblewrap here\n");
+    CHECK(sh(d, "ffmpeg -v error -f lavfi -i testsrc=d=2:s=64x64 -y clip.mp4") );
+    QSignalSpy drawn(&ThumbnailProvider::instance(), &ThumbnailProvider::thumbnailReady);
+    ThumbnailProvider::instance().requestThumbnail(d + "/clip.mp4", "video/mp4");
+    CHECK(QTest::qWaitFor([&] { return drawn.size() == 1; }, 8000));
+
+    CHECK(CustomAction::arguments("bash -lc \"echo %f\"", { "/t/x$(id)" }, "/t").value(2) == "echo %f");
+
+    // "txt.exe" written backwards must not pass for a text file.
+    put(d + "/bidi/a\u202Etxt.sh");
+    DirectoryViewTab tab(d + "/bidi");
+    (void)QTest::qWaitFor([&] { return tab.fileModel()->rowCount() == 1; }, 3000);
+    CHECK(!tab.fileModel()->index(0, 0).data().toString().contains(QChar(0x202E)));
+    CHECK(tab.fileModel()->index(0, 0).data(Qt::EditRole).toString().contains(QChar(0x202E)));
+}
+
+static void bugs() {
+    FileOperations ops;
+    JobResult result;
+    const QString d = home + "/bugs", trash = UserEnvironment::userTrashPath();
+    put(d + "/t1"); put(d + "/t2");
+    ops.moveToTrash({ d + "/t1", d + "/t2" }, nullptr); settle();
+    put(trash + "/info/orphan.trashinfo");
+    ops.emptyTrash(nullptr, [&](const JobResult &r) { result = r; }); settle();
+    CHECK(result.ok && names(trash + "/files").isEmpty() && names(trash + "/info").isEmpty());
+    CHECK(!result.message.contains("failed"));
+
+    // Names that are not UTF-8 are carried along, not lost: on another disk a move deletes the original.
+    const QByteArray old = QFile::encodeName(d + "/old/caf") + "\xe9.txt";
+    put(d + "/old/good.txt"); close(open(old.constData(), O_CREAT | O_WRONLY, 0600));
+    auto count = [](const QString &dir) { int n = 0; if (DIR *o = opendir(qPrintable(dir))) { while (readdir(o)) ++n; closedir(o); } return n - 2; };
+    ops.copyFiles({ d + "/old" }, d + "/r3", nullptr); settle(); QDir().mkpath(d + "/r3");
+    ops.copyFiles({ d + "/old" }, d + "/r3", nullptr); settle();
+    CHECK(count(d + "/r3/old") == 2);
+    QTemporaryDir other("/dev/shm/bitfm-test-XXXXXX");
+    ops.moveFiles({ d + "/old" }, other.path(), nullptr); settle();
+    CHECK(count(other.path() + "/old") == 2 && !there(d + "/old"));
+
+    CHECK(!ops.createNewFile(d, "../outside") && !ops.createNewFolder(d, "..") && !there(home + "/outside"));
+    QFile::link(home + "/made-through-link", d + "/dangling");
+    CHECK(!ops.createNewFile(d, "dangling") && !there(home + "/made-through-link"));
+
+    // Tags stay with the file.
+    put(d + "/tagged"); put(d + "/dir/deep");
+    TagManager &tags = TagManager::instance();
+    tags.setTag(d + "/tagged", "red"); tags.setTag(d + "/dir/deep", "blue");
+    CHECK(ops.renameFile(d + "/tagged", "tagged2") && tags.getTag(d + "/tagged2") == "red" && tags.getTag(d + "/tagged").isEmpty());
+    QDir().mkpath(d + "/to");
+    ops.moveFiles({ d + "/dir" }, d + "/to", nullptr); settle();
+    CHECK(tags.getTag(d + "/to/dir/deep") == "blue");
+    UndoManager::instance().undo(nullptr, {}); settle();
+    CHECK(tags.getTag(d + "/dir/deep") == "blue");
+
+    // Batch renaming: dotfiles, dotted folders, bad patterns, and names equal in different folders.
+    put(d + "/r/.bashrc"); QDir().mkpath(d + "/r/v1.2"); put(d + "/r/one.txt"); put(d + "/r2/one.txt");
+    auto preview = [&](const QStringList &paths, int mode, const std::function<void(BatchRenameDialog &)> &fill) {
+        BatchRenameDialog dlg(paths);
+        dlg.findChild<QTabWidget*>()->setCurrentIndex(mode);
+        fill(dlg);
+        QStringList out;
+        auto *table = dlg.findChild<QTableWidget*>();
+        for (int i = 0; i < table->rowCount(); ++i) out << table->item(i, 1)->text();
+        for (QPushButton *b : dlg.findChildren<QPushButton*>()) if (b->text() == "Rename Files") out << (b->isEnabled() ? "ready" : "blocked");
+        return out;
+    };
+    auto type = [](const QString &first, const QString &second = QString()) { return [=](BatchRenameDialog &dlg) {
+        const auto edits = dlg.findChild<QTabWidget*>()->currentWidget()->findChildren<QLineEdit*>();
+        edits.at(0)->setText(first);
+        if (!second.isNull()) edits.at(1)->setText(second); }; };
+    CHECK(preview({ d + "/r/.bashrc", d + "/r/v1.2", d + "/r/one.txt" }, 1, type("", "-old")) == QStringList({ ".bashrc-old", "v1.2-old", "one-old.txt", "ready" }));
+    CHECK(preview({ d + "/r/one.txt", d + "/r2/one.txt" }, 1, type("x")).last() == "ready");
+    CHECK(preview({ d + "/r/one.txt" }, 0, type("one", "a/b")).last() == "blocked");
+    CHECK(preview({ d + "/r/one.txt" }, 0, type("one.txt", "")).last() == "blocked");
+
+    // Applications with commas in their entries, and options glued to the file.
+    const QString apps = home + "/.local/share/applications";
+    put(apps + "/bitfmtest.desktop", QString("[Desktop Entry]\nType=Application\nName=Cut, Copy\nExec=touch --reference=%1 --date=\"1,2\" %f\nMimeType=application/x-bitfmtest;\n").arg(d).toUtf8());
+    AppLauncher::instance().loadApps();
+    const DesktopApp app = AppLauncher::instance().getAppByDesktopFile("bitfmtest.desktop");
+    bool listed = false;
+    for (const DesktopApp &a : AppLauncher::instance().getAllApps()) listed |= a.desktopFile == "bitfmtest.desktop" && a.name == "Cut, Copy";
+    CHECK(listed && app.exec.contains("--date=\"1,2\""));
+
+    CHECK(DeviceManager::serverUri("sftp", "host", 22, "me@work", "/a b#c%41").toString(QUrl::FullyEncoded) == "sftp://me%40work@host:22/a%20b%23c%2541");
+}
+
+// What only shows with several panes, tabs, windows or programs at work.
+static void together() {
+    const QString d = home + "/together", trash = UserEnvironment::userTrashPath();
+    FileOperations ops;
+
+    // The last command runs on when another is typed; folders and spacing survive.
+    {
+        QDir().mkpath(d + "/term/in ner");
+        TerminalDrawerWidget t; t.setDirectory(d + "/term"); t.show();
+        auto *line = t.findChild<QLineEdit*>(); auto *console = t.findChild<QTextEdit*>();
+        auto type = [&](const QString &cmd) { line->setText(cmd); QTest::keyClick(line, Qt::Key_Return); };
+        type("sleep 0.6; echo 'a    b'"); type("echo second"); QTest::qWait(1000);
+        const QString said = console->toPlainText().replace(QChar::Nbsp, ' ');
+        CHECK(said.contains("a    b") && !said.contains("\nsecond"));
+        type("cd 'in ner' && pwd"); QTest::qWait(400);
+        CHECK(t.currentDirectory() == d + "/term/in ner" && console->toPlainText().contains(d + "/term/in ner"));
+        type("cd .."); CHECK(t.currentDirectory() == d + "/term");
+        type("sleep 30"); QTest::qWait(150); QTest::keyClick(line, Qt::Key_C, Qt::ControlModifier); QTest::qWait(300);
+        type("echo third"); QTest::qWait(300);
+        CHECK(console->toPlainText().contains("\nthird") && console->toPlainText().contains("echo 'a    b'\n"));
+    }
+
+    // Restoring: each item by its own record, never by that of a namesake.
+    put(d + "/A/notes.txt", "A"); put(d + "/B/box/notes.txt", "B");
+    ops.moveToTrash({ d + "/A/notes.txt", d + "/B/box" }, nullptr); settle();
+    ops.restoreFromTrash({ trash + "/files/box/notes.txt" }, nullptr); settle();
+    CHECK(there(trash + "/files/box/notes.txt") && there(trash + "/info/notes.txt.trashinfo") && !there(d + "/A/notes.txt"));
+    ops.restoreFromTrash({ trash + "/files/notes.txt" }, nullptr); settle();
+    CHECK(get(d + "/A/notes.txt") == "A");
+
+    // A folder and what is in it, selected together.
+    put(d + "/C/dir/in.txt"); QDir().mkpath(d + "/D");
+    ops.copyFiles({ d + "/C/dir", d + "/C/dir/in.txt" }, d + "/D", nullptr); settle();
+    CHECK(names(d + "/D") == QStringList("dir"));
+
+    // Undo that cannot finish now can be tried again.
+    put(d + "/E/from/x"); QDir().mkpath(d + "/E/to");
+    ops.moveFiles({ d + "/E/from/x" }, d + "/E/to", nullptr); settle();
+    chmod(qPrintable(d + "/E/from"), 0500);
+    skipErrors = true; UndoManager::instance().undo(nullptr); settle(); skipErrors = false;
+    chmod(qPrintable(d + "/E/from"), 0700);
+    CHECK(there(d + "/E/to/x") && UndoManager::instance().canUndo());
+    UndoManager::instance().undo(nullptr); settle();
+    CHECK(there(d + "/E/from/x"));
+
+    // Another window's tags are kept.
+    TagManager &tags = TagManager::instance();
+    tags.setTag(d + "/A/notes.txt", "red"); QSettings().sync();
+    const QString conf = QSettings().fileName();
+    put(d + "/other.txt"); put(d + "/third.txt");
+    put(conf, get(conf).replace("A/notes.txt", "other.txt"));
+    tags.setTag(d + "/third.txt", "blue");
+    CHECK(tags.getTag(d + "/other.txt") == "red" && tags.getTag(d + "/third.txt") == "blue");
+
+    // A file that grows, and one opened elsewhere, show up.
+    {
+        FileSystemModel m; put(d + "/grow/f", "1"); m.setDirectory(d + "/grow"); QTest::qWait(200);
+        { QFile f(d + "/grow/f"); CHECK(f.open(QIODevice::Append)); f.write(QByteArray(4999, 'x')); }
+        CHECK(QTest::qWaitFor([&] { return m.itemAt(0)->sizeBytes == 5000; }, 3000) && m.totalSizeBytes() == 5000);
+        put(UserEnvironment::userRecentXbelPath(), ("<xbel version='1.0'><bookmark href='file://" + d + "/third.txt' visited='2026-01-01T00:00:00Z'/></xbel>").toUtf8());
+        m.setDirectory("recent:");
+        CHECK(m.findRowByPath(d + "/third.txt") >= 0);
+    }
+
+    // New search results wait until a name has been typed.
+    {
+        FileSystemModel m; m.setDirectory(d); m.setReloadsPaused(true);
+        const int before = m.rowCount();
+        m.searchRecursive("notes"); QTest::qWait(400);
+        CHECK(m.rowCount() == before);
+        m.setReloadsPaused(false);
+        CHECK(m.findRowByPath(d + "/A/notes.txt") >= 0);
+    }
+
+    // A dialog closed with the name editor open.
+    {
+        auto *dlg = new FilePickerDialog(PickerMode::OpenFile, d + "/A", QString()); dlg->show(); QTest::qWait(200);
+        auto *view = dlg->findChild<FileViewWidget*>(); for (QAbstractItemView *v : view->findChildren<QAbstractItemView*>()) if (v->isVisible()) { v->setCurrentIndex(v->model()->index(0, 0)); break; }
+        view->onRenameAction();
+        CHECK(view->findChild<QLineEdit*>("RenameEdit") != nullptr);
+        delete dlg;
+    }
+
+    // Text about "/etc" is looked for, not gone to.
+    {
+        SearchBarWidget bar; QSignalSpy went(&bar, &SearchBarWidget::locationTyped), sought(&bar, &SearchBarWidget::searchChanged);
+        SearchFilter inside; inside.contents = true;
+        bar.restore("x", false, inside); bar.findChild<QLineEdit*>()->setText("/etc/passwd");
+        CHECK(went.isEmpty() && sought.size() == 1);
+    }
+
+    put(d + "/v1/a.txt"); put(d + "/v2/a.txt");
+    AppSettings::instance().setViewMode(int(ViewMode::DetailedList));
+    AppSettings::instance().rememberFolderView(d + "/v2", { int(ViewMode::IconGrid), 1, Qt::DescendingOrder });
+    MainWindow w; w.resize(1400, 800); w.show(); w.activateWindow(); QTest::qWait(100);
+    PaneWidget *first = w.activePane();
+    w.navigateActivePane(d + "/v1");
+    DirectoryViewTab *a = first->currentTab(), *b = first->addNewTab(d + "/v2");
+    CHECK(b->fileView()->viewMode() == ViewMode::IconGrid && b->fileModel()->sortColumn() == 1);
+    CHECK(a->fileView()->viewMode() == ViewMode::DetailedList && a->fileModel()->sortColumn() == 0);
+    first->nextTab();
+    CHECK(first->currentTab() == a && AppSettings::instance().viewMode() == int(ViewMode::DetailedList) && b->fileView()->viewMode() == ViewMode::IconGrid);
+    AppSettings::instance().setViewMode(int(ViewMode::Compact));
+    CHECK(a->fileView()->viewMode() == ViewMode::Compact && b->fileView()->viewMode() == ViewMode::IconGrid);
+
+    // Back at a tab that is searching, its search is there to see.
+    a->openSearch(); first->headerBar()->searchBar()->findChild<QLineEdit*>()->setText("a.t"); QTest::qWait(300);
+    first->nextTab(); CHECK(!first->headerBar()->isSearchShown());
+    first->nextTab();
+    CHECK(first->headerBar()->isSearchShown() && first->headerBar()->searchBar()->findChild<QLineEdit*>()->text() == "a.t");
+    a->closeSearch();
+
+    // Copies land beside their originals, also from a search.
+    put(d + "/S/one/x1.txt"); put(d + "/S/two/x2.txt");
+    a->navigateTo(d + "/S"); a->applySearch("x", false); QTest::qWait(600);
+    a->fileView()->selectAll(); a->fileView()->onDuplicateAction(); settle();
+    CHECK(names(d + "/S/one").size() == 2 && names(d + "/S/two").size() == 2);
+    a->closeSearch();
+
+    // What is cut is known without reading the clipboard for every cell.
+    a->navigateTo(d + "/v1"); a->fileView()->selectAll(); a->fileView()->onCutAction();
+    CHECK(a->fileView()->isPathCut(d + "/v1/a.txt"));
+    QGuiApplication::clipboard()->setText("home"); QTest::qWait(20);
+    CHECK(!a->fileView()->isPathCut(d + "/v1/a.txt") && a->fileView()->getClipboardPaths().isEmpty());
+
+    // Nothing is pasted into, or renamed in, places that cannot hold it.
+    put(d + "/clip.txt"); auto *mime = new QMimeData; mime->setUrls({ QUrl::fromLocalFile(d + "/clip.txt") }); QGuiApplication::clipboard()->setMimeData(mime);
+    for (const QString &place : { QString("recent:"), trash + "/files" }) { a->navigateTo(place); QTest::qWait(50); a->fileView()->onPasteAction(); settle(); }
+    CHECK(!there(UserEnvironment::realUserHome() + "/clip.txt") && !there(trash + "/files/clip.txt"));
+
+    // The pane holding the file just clicked is the one shortcuts work on.
+    ActionRegistry::instance().action("view.split")->trigger(); QTest::qWait(150);
+    const auto panes = w.findChildren<PaneWidget*>();
+    PaneWidget *second = panes[0] == first ? panes[1] : panes[0];
+    for (PaneWidget *pane : { first, second, first }) {
+        for (QAbstractItemView *v : pane->currentTab()->fileView()->findChildren<QAbstractItemView*>())
+            if (v->isVisible()) { QTest::mouseClick(v->viewport(), Qt::LeftButton, {}, QPoint(20, 20)); break; }
+        QTest::qWait(30);
+        CHECK(second->isVisible() && w.activePane() == pane);
+    }
+    w.close();
+}
+
 static void sessions() {
     const QString a = home + "/list", b = home + "/search";
     put(a + "/x"); put(b + "/x"); put(home + "/undo/x");
@@ -417,21 +807,26 @@ int main(int argc, char **argv) {
     qputenv("HOME", home.toUtf8());
     for (const char *v : { "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME" }) qputenv(v, (home + "/." + v).toUtf8());
     qputenv("QT_QPA_PLATFORM", "offscreen");   // never the real screen or clipboard
+    for (const char *v : { "DISPLAY", "WAYLAND_DISPLAY" }) qunsetenv(v);   // nor for anything started from here
     setvbuf(stdout, nullptr, _IONBF, 0);
     QApplication app(argc, argv);
     app.setOrganizationName("BitFMTest");
     app.setQuitOnLastWindowClosed(false);
+    app.installEventFilter(new AccessibleNames(&app));
     QTimer dialogs;
     QObject::connect(&dialogs, &QTimer::timeout, answerDialogs);
     dialogs.start(20);
 
     const QHash<QString, void (*)()> all { { "jobs", jobs }, { "undo", undoRedo }, { "archives", archives }, { "search", search },
-                                           { "list", listView }, { "drop", dropping }, { "actions", customActions }, { "sessions", sessions }, { "languages", languages } };
-    for (const char *name : { "jobs", "undo", "archives", "search", "list", "drop", "actions", "sessions", "languages" }) {
+                                           { "list", listView }, { "drop", dropping }, { "actions", customActions }, { "security", security }, { "bugs", bugs }, { "together", together }, { "sessions", sessions }, { "languages", languages } };
+    int ran = 0;
+    for (const char *name : { "jobs", "undo", "archives", "search", "list", "drop", "actions", "security", "bugs", "together", "sessions", "languages" }) {
         if (argc > 1 && qstrcmp(argv[1] + 1, name) != 0) continue;
         printf("-- %s\n", name);
         all[name]();
+        ++ran;
     }
+    CHECK(ran > 0);      // a misspelt group is not a pass
     printf("%s, %d failure(s)\n", fails ? "FAILED" : "PASSED", fails);
     return fails != 0;
 }

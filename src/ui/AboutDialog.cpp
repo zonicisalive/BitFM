@@ -201,6 +201,7 @@ QWidget* AboutDialog::createAboutTab() {
     // Website Link
     QLabel *linkBtn = new QLabel(QString(
         "<a href='https://github.com/zonicisalive/BitFM' style='color: %1; text-decoration: underline; font-weight: 600; font-size: 13px;'>Website (GitHub)</a>").arg(ThemeManager::ACCENT), tab);
+    linkBtn->setTextFormat(Qt::RichText);
     linkBtn->setOpenExternalLinks(true);
     linkBtn->setAlignment(Qt::AlignCenter);
     linkBtn->setCursor(Qt::PointingHandCursor);
@@ -212,6 +213,7 @@ QWidget* AboutDialog::createAboutTab() {
     QLabel *copyrightLabel = new QLabel(QString(
         "Copyright © 2026 <b>Zonic</b><br/>"
         "<a href='https://github.com/zonicisalive/BitFM' style='color: %1; text-decoration: none; font-size: 11px;'>https://github.com/zonicisalive/BitFM</a>").arg(ThemeManager::ACCENT), tab);
+    copyrightLabel->setTextFormat(Qt::RichText);
     copyrightLabel->setOpenExternalLinks(true);
     copyrightLabel->setAlignment(Qt::AlignCenter);
     copyrightLabel->setStyleSheet(ThemeManager::css(QString("font-size: 11px; color: %1;").arg(ThemeManager::TEXT_MUTED)));
@@ -233,6 +235,7 @@ QWidget* AboutDialog::createCreditsTab() {
     QLabel *author = new QLabel(QString(
         "<b>Zonic</b> — Lead Developer & Architect<br/>"
         "<a href='https://github.com/zonicisalive/BitFM' style='color: %1; text-decoration: underline;'>https://github.com/zonicisalive/BitFM</a>").arg(ThemeManager::ACCENT), tab);
+    author->setTextFormat(Qt::RichText);
     author->setOpenExternalLinks(true);
     author->setStyleSheet(ThemeManager::css(QString("font-size: 12px; color: %1;").arg(ThemeManager::TEXT_SECONDARY)));
     layout->addWidget(author);
@@ -248,6 +251,7 @@ QWidget* AboutDialog::createCreditsTab() {
         "• <b>C++20</b> — Modern Fast Native Engine<br/>"
         "• <b>Papirus / XDG</b> — System Icon Standard<br/>"
         "• <b>Freedesktop Standards</b> — XBEL, Trash & GVFS", tab);
+    techList->setTextFormat(Qt::RichText);
     techList->setStyleSheet(ThemeManager::css(QString("font-size: 12px; color: %1; line-height: 1.5;").arg(ThemeManager::TEXT_MUTED)));
     layout->addWidget(techList);
 

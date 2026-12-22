@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QTemporaryDir>
 #include <QWidget>
 #include <QTextEdit>
 #include <QLineEdit>
@@ -43,6 +44,7 @@ private:
 
     QString m_currentDir;
     QProcess *m_process = nullptr;
+    QTemporaryDir m_endedIn;
     QStringList m_history;
     int m_historyIndex = -1;
 

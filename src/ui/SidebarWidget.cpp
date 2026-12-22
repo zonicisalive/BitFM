@@ -91,17 +91,14 @@ void SidebarWidget::setupUi() {
     QMenu *sMenu = new QMenu(sidebarMenuBtn);
     auto *newWinAct = sMenu->addAction(ThemeManager::glyph("window-new"), tr("New Window (Ctrl+N)"));
     connect(newWinAct, &QAction::triggered, this, [this]() {
-        QProcess::startDetached(QCoreApplication::applicationFilePath(), {});
+        QProcess::startDetached(QCoreApplication::applicationFilePath(), { "--new-window" });
     });
     auto *termAct = sMenu->addAction(ThemeManager::glyph("utilities-terminal"), tr("Open Terminal Drawer (F12)"));
     connect(termAct, &QAction::triggered, this, []() {
         if (QAction *a = ActionRegistry::instance().action("view.terminal")) a->trigger();
     });
     auto *srvAct = sMenu->addAction(ThemeManager::glyph("network-server"), tr("Connect to Server…"));
-    connect(srvAct, &QAction::triggered, this, [this]() {
-        ConnectServerDialog dlg(this);
-        dlg.exec();
-    });
+    connect(srvAct, &QAction::triggered, this, &SidebarWidget::openConnectServerDialog);
     sMenu->addSeparator();
 
     QMenu *themeMenu = sMenu->addMenu(ThemeManager::glyph("preferences-desktop-theme", "applications-graphics"), tr("Theme"));
@@ -419,13 +416,16 @@ int SidebarWidget::bookmarkFolders(const QList<QUrl> &urls) {
     return added;
 }
 
-void SidebarWidget::addBookmark(const QString &path, const QString &) {
+bool SidebarWidget::addBookmark(const QString &path, const QString &) {
     QString clean = QDir::cleanPath(path);
-    if (!m_savedBookmarks.contains(clean) && QDir(clean).exists()) {
+    loadBookmarksFromSettings();        // another window may have changed them since
+    if (path.startsWith('/') && !m_savedBookmarks.contains(clean) && QDir(clean).exists()) {
         m_savedBookmarks.append(clean);
         saveBookmarksToSettings();
         QTimer::singleShot(0, this, &SidebarWidget::populateAll);
+        return true;
     }
+    return false;
 }
 
 // Middle-click a place to open it in a new tab, and drop folders on the sidebar to bookmark them.
@@ -501,6 +501,7 @@ void SidebarWidget::onCustomContextMenuRequested(const QPoint &pos) {
     if (isBookmark) {
         QAction *removeAct = menu.addAction(ThemeManager::glyph("list-remove"), tr("Remove from Favorites"));
         connect(removeAct, &QAction::triggered, this, [this, path]() {
+            loadBookmarksFromSettings();
             m_savedBookmarks.removeAll(path);
             saveBookmarksToSettings();
             QTimer::singleShot(0, this, &SidebarWidget::populateAll);

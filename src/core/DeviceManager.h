@@ -2,6 +2,7 @@
 
 #include <QFile>
 #include <QObject>
+#include <QUrl>
 #include <QString>
 #include <QList>
 #include <QTimer>
@@ -45,6 +46,7 @@ public:
     bool mountDevice(const QString &deviceNode, QString *outMountPath = nullptr, QString *error = nullptr, QWidget *parentWidget = nullptr);
     bool unmountDevice(const QString &mountPath, QString *error = nullptr);
 
+    static QUrl serverUri(const QString &scheme, const QString &host, int port, const QString &user, const QString &path);
     bool connectRemoteServer(const QString &protocol, const QString &host, int port,
                              const QString &user, const QString &password, const QString &path,
                              QString *outMountPath = nullptr, QString *error = nullptr);

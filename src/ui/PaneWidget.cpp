@@ -122,7 +122,7 @@ void PaneWidget::setupUi() {
         DirectoryViewTab *t = currentTab();
         if (!t) return;
         if (QFileInfo(p).isFile()) t->navigateToAndSelect(p);
-        else t->navigateTo(p);
+        else if (!t->navigateTo(p)) m_header->setPath(t->currentPath());     // not opened, so not shown as if it were
         t->fileView()->focusView();     // Enter and the arrow keys now belong to the files
     });
     connect(m_header->breadcrumb(), &BreadcrumbBar::filesDropped, this, [this](const QStringList &src, const QString &dest, Qt::DropAction act) {
@@ -454,6 +454,11 @@ void PaneWidget::onCurrentTabChanged(int index) {
     if (index >= 0) {
         if (DirectoryViewTab *tab = currentTab()) {
             syncHeaderToTab(tab);
+            if (tab->isSearchActive()) {            // it still shows what it found, so say what for
+                m_header->showSearch(true);
+                m_header->searchBar()->restore(tab->searchPattern(), tab->searchIsRegex(), tab->searchFilter());
+                emit searchVisibilityChanged(true);
+            }
             emit currentPathChanged(tab->currentPath());
         }
     }

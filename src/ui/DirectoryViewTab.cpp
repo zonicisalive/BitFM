@@ -27,6 +27,7 @@ DirectoryViewTab::DirectoryViewTab(const QString &initialPath, QWidget *parent)
     setupUi();
     m_fileView->setViewMode(static_cast<ViewMode>(AppSettings::instance().viewMode()));
     m_fileView->setGridIconSize(AppSettings::instance().zoomLevel());
+    setFollowsSettings(!s_current);
     navigateTo(initialPath, false);
 
     // Keep all tabs in sync with global settings
@@ -34,6 +35,7 @@ DirectoryViewTab::DirectoryViewTab(const QString &initialPath, QWidget *parent)
         m_fileModel->setShowHidden(show);
     });
     connect(&AppSettings::instance(), &AppSettings::viewModeChanged, this, [this](int mode) {
+        if (!m_followsSettings) return;
         m_fileView->setViewMode(static_cast<ViewMode>(mode));
     });
     connect(&AppSettings::instance(), &AppSettings::zoomLevelChanged, this, [this](int level) {
@@ -45,6 +47,32 @@ DirectoryViewTab::DirectoryViewTab(const QString &initialPath, QWidget *parent)
     connect(&m_searchDebounceTimer, &QTimer::timeout, this, [this]() {
         if (m_searchActive) m_fileModel->searchRecursive(m_lastSearchPattern, m_lastSearchRegex, m_lastSearchFilter);
     });
+}
+
+QPointer<DirectoryViewTab> DirectoryViewTab::s_current;
+
+void DirectoryViewTab::setFollowsSettings(bool on) {
+    m_followsSettings = on;
+    m_fileView->setFollowsSettings(on);
+    m_fileModel->setFollowsSettings(on);
+}
+
+// The settings hold the view of the tab in use, for the menus and for new tabs.
+void DirectoryViewTab::takeOverSettings() {
+    if (s_current == this) return;
+    if (s_current) s_current->setFollowsSettings(false);
+    s_current = this;
+    shareView();
+    setFollowsSettings(true);
+}
+
+void DirectoryViewTab::shareView() {
+    const int mode = int(m_fileView->viewMode()), column = m_fileModel->sortColumn();
+    const Qt::SortOrder order = m_fileModel->sortOrder();
+    AppSettings &st = AppSettings::instance();
+    st.setViewMode(mode);
+    st.setSortColumn(column);
+    st.setSortOrder(order);
 }
 
 void DirectoryViewTab::setupUi() {
@@ -112,6 +140,7 @@ void DirectoryViewTab::setupUi() {
         QStringList sel = m_fileView->selectedPaths();
         if (sel.isEmpty()) {
             QString trashFiles = UserEnvironment::userTrashPath() + "/files";
+            if (m_currentPath != QDir::cleanPath(trashFiles)) return;       // a folder in the Trash is not all of it
             QDir dir(trashFiles);
             for (const QFileInfo &fi : dir.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden)) {
                 sel.append(fi.absoluteFilePath());
@@ -165,8 +194,7 @@ bool DirectoryViewTab::navigateTo(const QString &path, bool recordHistory) {
 
     // Remember how this folder was being viewed, so it looks the same next time.
     if (!m_currentPath.isEmpty() && m_currentPath != clean) {
-        AppSettings &st = AppSettings::instance();
-        st.rememberFolderView(m_currentPath, { st.viewMode(), st.sortColumn(), st.sortOrder() });
+        AppSettings::instance().rememberFolderView(m_currentPath, { int(m_fileView->viewMode()), m_fileModel->sortColumn(), m_fileModel->sortOrder() });
     }
 
     // Remember where the cursor was, so coming back here later lands on the same item.
@@ -203,10 +231,9 @@ bool DirectoryViewTab::navigateTo(const QString &path, bool recordHistory) {
     m_currentPath = clean;
     // Restore the folder's own view mode and sort, if it has one.
     if (const AppSettings::FolderView v = AppSettings::instance().folderView(clean); v.isValid()) {
-        AppSettings &st = AppSettings::instance();
-        st.setViewMode(v.mode);
-        st.setSortColumn(v.sortColumn);
-        st.setSortOrder(v.sortOrder);
+        m_fileView->setViewMode(static_cast<ViewMode>(v.mode));
+        m_fileView->sortBy(v.sortColumn, v.sortOrder);
+        if (m_followsSettings) shareView();
     }
     updateNavigationButtons();
     updateTrashBar();

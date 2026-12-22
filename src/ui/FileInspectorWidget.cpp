@@ -2,6 +2,7 @@
 #include <QPointer>
 #include "ThemeManager.h"
 #include "ThumbnailProvider.h"
+#include "Sandbox.h"
 #include "FileSystemModel.h"
 #include <QFileInfo>
 #include <QMimeDatabase>
@@ -299,7 +300,7 @@ void FileInspectorWidget::inspectItem(const QString &filePath) {
     QMimeDatabase mimeDb;
     QMimeType mime = mimeDb.mimeTypeForFile(filePath);
 
-    m_fileNameLabel->setText(info.fileName());
+    m_fileNameLabel->setText(FileItem::displayName(info.fileName()));
     m_fileTypeLabel->setText(mime.comment().isEmpty() ? mime.name() : mime.comment());
     setDetail(m_fileSizeLabel, tr("Size"), FileItem::formatFileSize(info.size()));
     m_fileSizeLabel->setToolTip(tr("%1 bytes").arg(info.size()));
@@ -310,8 +311,8 @@ void FileInspectorWidget::inspectItem(const QString &filePath) {
         .arg(info.isExecutable() ? "x" : "-"));
     hideDetail(m_checksumLabel);
     showSnippet(QString());
-    m_sha256Btn->setEnabled(!info.isDir());
-    m_sha256Btn->setVisible(!info.isDir());
+    m_sha256Btn->setEnabled(info.isFile());
+    m_sha256Btn->setVisible(info.isFile());
     m_openBtn->setEnabled(true);
     m_copyPathBtn->setEnabled(true);
 
@@ -323,14 +324,17 @@ void FileInspectorWidget::inspectItem(const QString &filePath) {
     bool isPdf = (ext == "pdf");
     bool isText = mimeType.startsWith("text/") || mimeType.contains("json") || mimeType.contains("xml") || mimeType.contains("javascript") || mimeType.contains("x-sh") || ext == "md" || ext == "txt" || ext == "cpp" || ext == "h" || ext == "py" || ext == "rs" || ext == "go" || ext == "js" || ext == "ts";
 
+    if (!info.isFile()) isImage = isVideo = isAudio = isPdf = isText = false;     // reading a pipe or a device may never end
+
     hideDetail(m_dimensionsLabel);
     if (isImage) {
 
         QImageReader reader(filePath);
         reader.setAutoTransform(true);
-        QSize originalSize = reader.size();
+        const bool safe = ThumbnailProvider::isSelfContained(reader);      // asked before the size, which already reads a drawing
+        const QSize originalSize = safe ? reader.size() : QSize();
         if (originalSize.isValid()) reader.setScaledSize(originalSize.scaled(heroSize() * 2, Qt::KeepAspectRatio));
-        QImage img = reader.read();
+        const QImage img = safe ? reader.read() : QImage();
 
         if (!img.isNull()) {
             setHero(QPixmap::fromImage(img));
@@ -353,10 +357,9 @@ void FileInspectorWidget::inspectItem(const QString &filePath) {
         // Query video metadata asynchronously
         QPointer<FileInspectorWidget> self(this);
         QThreadPool::globalInstance()->start([self, filePath]() {
-            QProcess probeProc;
-            probeProc.start("ffprobe", { "-v", "error", "-show_entries", "format=duration:stream=width,height", "-of", "default=noprint_wrappers=1", filePath });
-            if (probeProc.waitForFinished(2000)) {
-                QString probeOut = probeProc.readAllStandardOutput();
+            QByteArray facts;
+            if (Sandbox::run("ffprobe", { "-v", "error", "-protocol_whitelist", "file", "-show_entries", "format=duration:stream=width,height", "-of", "default=noprint_wrappers=1", filePath }, filePath, {}, 2000, &facts)) {
+                const QString probeOut = QString::fromUtf8(facts);
                 int vidW = 0, vidH = 0;
                 double dur = 0;
                 for (const QString &line : probeOut.split('\n')) {
@@ -394,10 +397,9 @@ void FileInspectorWidget::inspectItem(const QString &filePath) {
         // Query audio metadata asynchronously
         QPointer<FileInspectorWidget> self(this);
         QThreadPool::globalInstance()->start([self, filePath]() {
-            QProcess probeProc;
-            probeProc.start("ffprobe", { "-v", "error", "-show_entries", "format=duration,bit_rate", "-of", "default=noprint_wrappers=1", filePath });
-            if (probeProc.waitForFinished(2000)) {
-                QString probeOut = probeProc.readAllStandardOutput();
+            QByteArray facts;
+            if (Sandbox::run("ffprobe", { "-v", "error", "-protocol_whitelist", "file", "-show_entries", "format=duration,bit_rate", "-of", "default=noprint_wrappers=1", filePath }, filePath, {}, 2000, &facts)) {
+                const QString probeOut = QString::fromUtf8(facts);
                 double dur = 0;
                 int bitRate = 0;
                 for (const QString &line : probeOut.split('\n')) {

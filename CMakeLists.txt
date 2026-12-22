@@ -40,6 +40,8 @@ set(CORE_SOURCES
     src/core/FileJob.cpp
     src/core/Archive.h
     src/core/Archive.cpp
+    src/core/Sandbox.h
+    src/core/Sandbox.cpp
     src/core/CustomActions.h
     src/core/CustomActions.cpp
     src/core/Translation.h

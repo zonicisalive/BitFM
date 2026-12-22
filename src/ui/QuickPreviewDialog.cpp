@@ -5,6 +5,8 @@
 #include <QPointer>
 #include <QTemporaryDir>
 #include "ThemeManager.h"
+#include "ThumbnailProvider.h"
+#include "Sandbox.h"
 #include "VfsTypes.h"
 #include <QFileInfo>
 #include <QMimeDatabase>
@@ -432,7 +434,7 @@ void QuickPreviewDialog::updatePreview() {
     m_source = QPixmap();
     m_sourceBadge = m_checker = m_paper = false;
     m_imagePreview->clear();
-    m_titleLabel->setText(info.fileName());
+    m_titleLabel->setText(FileItem::displayName(info.fileName()));
     QMimeDatabase mimeDb;
     QMimeType mime = mimeDb.mimeTypeForFile(m_currentFilePath);
     QString mimeName = mime.comment().isEmpty() ? mime.name() : mime.comment();
@@ -460,6 +462,8 @@ void QuickPreviewDialog::updatePreview() {
                   mimeType == "application/x-lua" ||
                   mimeType == "application/x-python" ||
                   ext == "txt" || ext == "md" || ext == "json" || ext == "cpp" || ext == "h" || ext == "c" || ext == "py" || ext == "js" || ext == "ts" || ext == "rs" || ext == "go" || ext == "sh" || ext == "lua" || ext == "css" || ext == "html" || ext == "log" || ext == "conf" || ext == "ini" || ext == "yaml" || ext == "yml" || ext == "desktop";
+    const bool isFile = info.isFile();                 // reading a pipe or a device may never end
+    if (!isFile) isImage = isVideo = isAudio = isPdf = isText = false;
     const QIcon kindIcon = QIcon::fromTheme(mime.iconName(), QIcon::fromTheme(mime.genericIconName(), QIcon::fromTheme("application-octet-stream")));
     const QString filePath = m_currentFilePath;
     const qint64 fileSize = info.size();
@@ -471,21 +475,19 @@ void QuickPreviewDialog::updatePreview() {
         QThreadPool::globalInstance()->start([self, filePath, fileSize]() {
             QTemporaryDir tmpDir;
             QString tmpOut = tmpDir.filePath("frame.jpg");
-            QProcess proc;
-            proc.start("ffmpegthumbnailer", { "-i", filePath, "-o", tmpOut, "-s", "1280", "-q", "8" });
-            if (!proc.waitForFinished(3000) || !QFile::exists(tmpOut)) {
-                proc.start("ffmpeg", { "-ss", "00:00:01", "-i", filePath, "-vframes", "1", "-vf", "scale=1280:-1", tmpOut, "-y" });
-                proc.waitForFinished(3000);
-            }
-            QImage frame(tmpOut);
+            if (!Sandbox::run("ffmpegthumbnailer", { "-i", filePath, "-o", tmpOut, "-s", "1280", "-q", "8" }, filePath, tmpDir.path(), 3000)
+                || !QFile::exists(tmpOut))
+                Sandbox::run("ffmpeg", { "-protocol_whitelist", "file", "-ss", "00:00:01", "-i", filePath, "-vframes", "1", "-vf", "scale=1280:-1", tmpOut, "-y" },
+                             filePath, tmpDir.path(), 3000);
+            const QImage frame(tmpOut, "JPG");
+            QByteArray facts;
 
-            QProcess probeProc;
-            probeProc.start("ffprobe", { "-v", "error", "-show_entries", "format=duration:stream=width,height,codec_name", "-of", "default=noprint_wrappers=1", filePath });
-            probeProc.waitForFinished(2000);
+            Sandbox::run("ffprobe", { "-v", "error", "-protocol_whitelist", "file", "-show_entries", "format=duration:stream=width,height,codec_name", "-of", "default=noprint_wrappers=1", filePath },
+                         filePath, {}, 2000, &facts);
             int vidWidth = 0, vidHeight = 0;
             double durationSec = 0;
             QString codec;
-            for (const QString &line : QString(probeProc.readAllStandardOutput()).split('\n')) {
+            for (const QString &line : QString::fromUtf8(facts).split('\n')) {
                 if (line.startsWith("width=") && !vidWidth) vidWidth = line.mid(6).toInt();
                 else if (line.startsWith("height=") && !vidHeight) vidHeight = line.mid(7).toInt();
                 else if (line.startsWith("duration=")) durationSec = line.mid(9).toDouble();
@@ -513,15 +515,13 @@ void QuickPreviewDialog::updatePreview() {
         QThreadPool::globalInstance()->start([self, filePath]() {
             QTemporaryDir tmpDir;
             QString tmpPrefix = tmpDir.filePath("page");
-            QProcess proc;
-            proc.start("pdftoppm", { "-png", "-scale-to", "2048", "-f", "1", "-l", "1", "-singlefile", filePath, tmpPrefix });
-            proc.waitForFinished(4000);
-            const QImage pdfImg(tmpPrefix + ".png");
-            QProcess info;
-            info.start("pdfinfo", { filePath });
-            info.waitForFinished(2000);
+            Sandbox::run("pdftoppm", { "-png", "-scale-to", "2048", "-f", "1", "-l", "1", "-singlefile", filePath, tmpPrefix },
+                         filePath, tmpDir.path(), 4000);
+            const QImage pdfImg(tmpPrefix + ".png", "PNG");
+            QByteArray facts;
+            Sandbox::run("pdfinfo", { filePath }, filePath, {}, 2000, &facts);
             int pages = 0;
-            for (const QString &line : QString(info.readAllStandardOutput()).split('\n'))
+            for (const QString &line : QString::fromUtf8(facts).split('\n'))
                 if (line.startsWith("Pages:")) pages = line.mid(6).trimmed().toInt();
             if (!self) return;
             QMetaObject::invokeMethod(self, [self, filePath, pdfImg, pages]() {
@@ -538,16 +538,14 @@ void QuickPreviewDialog::updatePreview() {
         QThreadPool::globalInstance()->start([self, filePath, dpr]() {
             QTemporaryDir tmpDir;
             const QString cover = tmpDir.filePath("cover.png");
-            QProcess ff;
-            ff.start("ffmpeg", { "-v", "error", "-i", filePath, "-an", "-frames:v", "1", cover, "-y" });
-            ff.waitForFinished(4000);
-            const QImage art(cover);
-            QProcess probe;
-            probe.start("ffprobe", { "-v", "error", "-show_entries", "format=duration,bit_rate:format_tags=title,artist,album",
-                                     "-of", "default=noprint_wrappers=1", filePath });
-            probe.waitForFinished(3000);
+            Sandbox::run("ffmpeg", { "-v", "error", "-protocol_whitelist", "file", "-i", filePath, "-an", "-frames:v", "1", cover, "-y" },
+                         filePath, tmpDir.path(), 4000);
+            const QImage art(cover, "PNG");
+            QByteArray facts;
+            Sandbox::run("ffprobe", { "-v", "error", "-protocol_whitelist", "file", "-show_entries", "format=duration,bit_rate:format_tags=title,artist,album",
+                                      "-of", "default=noprint_wrappers=1", filePath }, filePath, {}, 3000, &facts);
             QHash<QString, QString> tag;
-            for (const QString &line : QString::fromUtf8(probe.readAllStandardOutput()).split('\n'))
+            for (const QString &line : QString::fromUtf8(facts).split('\n'))
                 if (line.contains('=')) tag.insert(line.section('=', 0, 0).toLower().remove("tag:"), line.section('=', 1).trimmed());
             if (!self) return;
             QMetaObject::invokeMethod(self, [self, filePath, art, tag, dpr]() {
@@ -567,12 +565,13 @@ void QuickPreviewDialog::updatePreview() {
     } else if (isImage) {
         QImageReader reader(m_currentFilePath);
         reader.setAutoTransform(true);
-        QSize originalSize = reader.size();
+        const bool safe = ThumbnailProvider::isSelfContained(reader);      // asked before the size, which already reads a drawing
+        const QSize originalSize = safe ? reader.size() : QSize();
         const QSize cap = screen() ? screen()->size() * 2 : QSize(3840, 2160);
         if (originalSize.isValid() && (originalSize.width() > cap.width() || originalSize.height() > cap.height())) {
             reader.setScaledSize(originalSize.scaled(cap, Qt::KeepAspectRatio));
         }
-        QImage img = reader.read();
+        const QImage img = safe ? reader.read() : QImage();
 
         if (!img.isNull()) {
             m_textPreview->hide();
@@ -584,7 +583,7 @@ void QuickPreviewDialog::updatePreview() {
         } else {
             setPlaceholder(iconArt(kindIcon, 160, dpr), mimeName, tr("This image could not be read"));
         }
-    } else if (Archive::isBrowsable(m_currentFilePath)) {
+    } else if (isFile && Archive::isBrowsable(m_currentFilePath)) {
         setPlaceholder(iconArt(kindIcon, 160, dpr), mimeName, tr("Reading contents…"));
 
         QThreadPool::globalInstance()->start([self, filePath, dpr]() {

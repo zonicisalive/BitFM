@@ -45,6 +45,7 @@ void OpenWithDialog::setupUi() {
     if (!m_filePaths.isEmpty()) {
         QFileInfo fi(m_filePaths.first());
         QLabel *titleLabel = new QLabel(this);
+        titleLabel->setTextFormat(Qt::RichText);
         titleLabel->setText(tr("<h3>Open <b>%1</b> with:</h3>").arg(fi.fileName().toHtmlEscaped()));
         titleLabel->setStyleSheet(ThemeManager::css("color: " + QString(ThemeManager::TEXT_PRIMARY) + ";"));
         mainLayout->addWidget(titleLabel);

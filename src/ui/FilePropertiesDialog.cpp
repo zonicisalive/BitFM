@@ -349,6 +349,10 @@ void FilePropertiesDialog::populateData() {
     m_otherWrite->setChecked(p & QFile::WriteOther);
     m_otherExec->setChecked(p & QFile::ExeOther);
 
+    // Changing a link changes what it leads to, which may be nothing the user meant to touch.
+    for (auto *box : { m_ownerRead, m_ownerWrite, m_ownerExec, m_groupRead, m_groupWrite, m_groupExec, m_otherRead, m_otherWrite, m_otherExec })
+        box->setEnabled(!m_fileInfo.isSymLink());
+
     onPermissionCheckboxToggled();
 }
 
@@ -392,6 +396,7 @@ void FilePropertiesDialog::onCopyPath() {
 }
 
 void FilePropertiesDialog::onCalculateChecksum() {
+    if (!m_fileInfo.isFile()) { m_checksumLabel->setText(tr("Error hashing file")); return; }     // a pipe would never end
     m_checksumBtn->setEnabled(false);
     m_checksumLabel->setText(tr("Computing SHA-256..."));
 

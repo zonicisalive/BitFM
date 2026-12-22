@@ -129,6 +129,7 @@ void BatchRenameDialog::setupUi() {
     // 3. Footer
     QHBoxLayout *footerLayout = new QHBoxLayout();
     m_statusLabel = new QLabel(this);
+    m_statusLabel->setTextFormat(Qt::RichText);
     m_statusLabel->setStyleSheet(ThemeManager::css(QString("color: %1; font-size: 12px;").arg(ThemeManager::TEXT_SECONDARY)));
     footerLayout->addWidget(m_statusLabel, 1);
 
@@ -178,14 +179,16 @@ void BatchRenameDialog::updatePreview() {
 
     int mode = m_modeTabs->currentIndex();
     QSet<QString> seenNewNames;
-    bool hasConflicts = false;
+    bool hasConflicts = false, badPattern = false;
     int changedCount = 0;
 
     for (int i = 0; i < m_originalPaths.size(); ++i) {
         QFileInfo info(m_originalPaths[i]);
         QString origName = info.fileName();
-        QString baseName = info.completeBaseName();
-        QString ext = info.suffix().isEmpty() ? QString() : ("." + info.suffix());
+        // ".bashrc" is all name, and so is the folder "v1.2".
+        const qsizetype dot = info.isDir() ? -1 : origName.lastIndexOf('.');
+        const QString baseName = dot > 0 ? origName.left(dot) : origName;
+        const QString ext = dot > 0 ? origName.mid(dot) : QString();
 
         QString newName = origName;
 
@@ -199,8 +202,8 @@ void BatchRenameDialog::updatePreview() {
                         ? QRegularExpression::NoPatternOption
                         : QRegularExpression::CaseInsensitiveOption;
                     QRegularExpression re(findStr, opts);
-                    newName = origName;
-                    newName.replace(re, replStr);
+                    badPattern = !re.isValid();
+                    if (!badPattern) newName.replace(re, replStr);
                 } else {
                     Qt::CaseSensitivity cs = m_caseSensitiveCheck->isChecked() ? Qt::CaseSensitive : Qt::CaseInsensitive;
                     newName = origName;
@@ -241,8 +244,13 @@ void BatchRenameDialog::updatePreview() {
         if (newName != origName) changedCount++;
 
         QString targetPath = QFileInfo(m_originalPaths[i]).dir().filePath(newName);
-        bool clashesOutsideBatch = newName != origName && QFileInfo::exists(targetPath) && !m_originalPaths.contains(targetPath);
-        if (seenNewNames.contains(newName)) {
+        bool clashesOutsideBatch = newName != origName && (QFileInfo::exists(targetPath) || QFileInfo(targetPath).isSymLink())
+            && !m_originalPaths.contains(targetPath) && !FileOperations::isSameEntry(m_originalPaths[i], targetPath);
+        if (newName.trimmed().isEmpty() || newName.contains('/') || newName == "." || newName == "..") {
+            itemStatus->setText(tr("Invalid Name"));
+            itemStatus->setForeground(QColor(ThemeManager::DANGER));
+            hasConflicts = true;
+        } else if (seenNewNames.contains(targetPath)) {
             itemStatus->setText(tr("Duplicate Name"));
             itemStatus->setForeground(QColor(ThemeManager::DANGER)); // danger
             hasConflicts = true;
@@ -258,7 +266,7 @@ void BatchRenameDialog::updatePreview() {
             itemStatus->setForeground(QColor(ThemeManager::TEXT_SECONDARY));
         }
 
-        seenNewNames.insert(newName);
+        seenNewNames.insert(targetPath);
 
         m_previewTable->setItem(i, 0, itemOrig);
         m_previewTable->setItem(i, 1, itemNew);
@@ -266,8 +274,10 @@ void BatchRenameDialog::updatePreview() {
     }
 
     m_renameBtn->setEnabled(!hasConflicts && changedCount > 0);
-    if (hasConflicts) {
-        m_statusLabel->setText(QString("<font color='%1'>%2</font>").arg(ThemeManager::DANGER, tr("Conflict detected: a target name is duplicated or already exists.")));
+    if (badPattern) {
+        m_statusLabel->setText(QString("<font color='%1'>%2</font>").arg(ThemeManager::DANGER, tr("The pattern is not a valid regular expression.")));
+    } else if (hasConflicts) {
+        m_statusLabel->setText(QString("<font color='%1'>%2</font>").arg(ThemeManager::DANGER, tr("Conflict detected: a target name is duplicated, already exists or is not valid.")));
     } else {
         m_statusLabel->setText(tr("%1 of %2 files will be renamed.").arg(changedCount).arg(m_originalPaths.size()));
     }

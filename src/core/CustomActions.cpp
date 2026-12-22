@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QSettings>
 
 QList<CustomAction> CustomAction::all() {
@@ -41,7 +42,8 @@ QStringList CustomAction::arguments(const QString &command, const QStringList &p
     const QStringList words = QProcess::splitCommand(command);
     for (const QString &word : words) {
         if (script) { out << word; script = false; continue; }   // names must never become code: use "$1" in there
-        script = !out.isEmpty() && word == "-c";
+        static const QRegularExpression flag("^-[A-Za-z]*c$"), shell("(^|/)(ba|z|da|k|fi|a|c|tc)?sh$");
+        script = !out.isEmpty() && (word == "-c" || (flag.match(word).hasMatch() && shell.match(out.first()).hasMatch()));
         if (word == "%F") { out << paths; placed = true; continue; }
         QString arg;
         for (int i = 0; i < word.size(); ++i) {
@@ -67,7 +69,9 @@ bool CustomAction::run(const QStringList &argv, const QStringList &paths, const 
     proc.setArguments(argv.mid(1));
     proc.setWorkingDirectory(folder);
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    env.insert("BITFM_SELECTED_FILE_PATHS", paths.join('\n'));
+    // One path a line, unless a name holds a line break and could pass for two. The arguments have them all.
+    if (paths.filter("\n").isEmpty()) env.insert("BITFM_SELECTED_FILE_PATHS", paths.join('\n'));
+    else env.remove("BITFM_SELECTED_FILE_PATHS");
     env.insert("BITFM_CURRENT_DIR", folder);
     proc.setProcessEnvironment(env);
     return proc.startDetached();

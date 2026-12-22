@@ -1,4 +1,8 @@
 #include "ThumbnailProvider.h"
+#include "Sandbox.h"
+#include "UserEnvironment.h"
+#include <functional>
+#include <QRegularExpression>
 #include <QCryptographicHash>
 #include <QStandardPaths>
 #include <QDir>
@@ -8,8 +12,8 @@
 #include <QUrl>
 #include <QRunnable>
 #include <QDateTime>
-#include <QProcess>
 #include <QTemporaryDir>
+#include <QXmlStreamReader>
 
 class ThumbnailWorker : public QRunnable {
 public:
@@ -23,7 +27,7 @@ public:
         if (!m_provider || !m_provider->isRequested(m_filePath)) return;
 
         QFileInfo sourceInfo(m_filePath);
-        if (!sourceInfo.exists() || !sourceInfo.isReadable()) return;
+        if (!sourceInfo.isFile() || !sourceInfo.isReadable()) return;
 
         QString path = m_filePath;
 
@@ -50,7 +54,11 @@ public:
             QFileInfo sInfo(sharedPath);
             if (sInfo.exists()) {
                 QImage sImg(sharedPath);
-                if (!sImg.isNull()) {
+                // Other programs note which version of the file they drew.
+                const QString drawn = sImg.text("Thumb::MTime");
+                const bool current = drawn.isEmpty() ? sInfo.lastModified() >= sourceInfo.lastModified()
+                                                     : drawn.toLongLong() == sourceInfo.lastModified().toSecsSinceEpoch();
+                if (!sImg.isNull() && current) {
                     QMetaObject::invokeMethod(m_provider, [provider = m_provider, path, img = sImg]() {
                         emit provider->thumbnailReady(path, QIcon(QPixmap::fromImage(img))); // QPixmap must be created on the GUI thread
                     }, Qt::QueuedConnection);
@@ -69,40 +77,31 @@ public:
         QTemporaryDir tmpDir;
         if (isVideo) {
             QString tmpOut = tmpDir.filePath("thumb.png");
-            QProcess proc;
-            proc.start("ffmpegthumbnailer", { "-i", m_filePath, "-o", tmpOut, "-s", "256", "-q", "8" });
-            if (proc.waitForFinished(3000) && QFile::exists(tmpOut)) {
-                img.load(tmpOut);
-                QFile::remove(tmpOut);
-            } else {
-                proc.start("ffmpeg", { "-ss", "00:00:01", "-i", m_filePath, "-vframes", "1", "-vf", "scale=256:-1", tmpOut, "-y" });
-                if (proc.waitForFinished(3000) && QFile::exists(tmpOut)) {
-                    img.load(tmpOut);
-                    QFile::remove(tmpOut);
-                }
-            }
+            if (!Sandbox::run("ffmpegthumbnailer", { "-i", m_filePath, "-o", tmpOut, "-s", "256", "-q", "8" }, m_filePath, tmpDir.path(), 3000)
+                || !QFile::exists(tmpOut))
+                Sandbox::run("ffmpeg", { "-protocol_whitelist", "file", "-ss", "00:00:01", "-i", m_filePath, "-vframes", "1", "-vf", "scale=256:-1", tmpOut, "-y" },
+                             m_filePath, tmpDir.path(), 3000);
+            img.load(tmpOut, "PNG");
         } else if (isPdf) {
-            QString tmpPrefix = tmpDir.filePath("pdf_thumb");
-            QProcess proc;
-            proc.start("pdftoppm", { "-png", "-scale-to", "512", "-f", "1", "-l", "1", "-singlefile", m_filePath, tmpPrefix });
-            if (proc.waitForFinished(4000)) {
-                QString outPng = tmpPrefix + ".png";
-                if (QFile::exists(outPng)) {
-                    img.load(outPng);
-                    QFile::remove(outPng);
-                }
-            }
+            const QString tmpPrefix = tmpDir.filePath("pdf_thumb");
+            Sandbox::run("pdftoppm", { "-png", "-scale-to", "512", "-f", "1", "-l", "1", "-singlefile", m_filePath, tmpPrefix },
+                         m_filePath, tmpDir.path(), 4000);
+            img.load(tmpPrefix + ".png", "PNG");
         } else {
             QImageReader reader(m_filePath);
             reader.setAutoTransform(true);
             reader.setAllocationLimit(64); // Max 64MB decode buffer per image
 
-            QSize origSize = reader.size();
+            // The reader goes by content, so a .png could wake any image plugin installed. Common formats
+            // only, and nothing may be asked about a drawing before it is known to be safe.
+            static const QSet<QByteArray> common { "png", "jpeg", "jpg", "webp", "gif", "svg", "bmp", "ico", "tiff", "tif", "tga" };
+            const bool safe = common.contains(reader.format()) && ThumbnailProvider::isSelfContained(reader);
+            const QSize origSize = safe ? reader.size() : QSize();
             if (origSize.isValid()) {
                 QSize targetSize = origSize.scaled(128, 128, Qt::KeepAspectRatio);
                 reader.setScaledSize(targetSize);
             }
-            img = reader.read();
+            if (safe) img = reader.read();
         }
 
         if (img.isNull() || !m_provider->isRequested(m_filePath)) return;
@@ -116,6 +115,8 @@ public:
         if (!cacheDir.exists()) {
             cacheDir.mkpath(".");
         }
+        img.setText("Thumb::URI", uri);
+        img.setText("Thumb::MTime", QString::number(sourceInfo.lastModified().toSecsSinceEpoch()));
         img.save(m_cachePath, "PNG");
 
         QMetaObject::invokeMethod(m_provider, [provider = m_provider, path, img = img]() {
@@ -147,20 +148,23 @@ ThumbnailProvider::ThumbnailProvider(QObject *parent)
     connect(this, &ThumbnailProvider::thumbnailReady, this, [this](const QString &filePath, const QIcon &icon) {
         QMutexLocker locker(&m_mutex);
         const QSize size = icon.actualSize(QSize(1024, 1024));
-        m_memoryCache.insert(filePath, new QIcon(icon), qMax(1, size.width() * size.height() * 4 / 1024));
+        m_memoryCache.insert(filePath, new Entry{ icon, QDateTime::currentDateTime() }, qMax(1, size.width() * size.height() * 4 / 1024));
         m_pendingRequests.remove(filePath);
     }, Qt::DirectConnection);
 }
 
-bool ThumbnailProvider::hasThumbnail(const QString &filePath) const {
+bool ThumbnailProvider::hasThumbnail(const QString &filePath, const QDateTime &modified) const {
     QMutexLocker locker(&m_mutex);
-    return m_memoryCache.contains(filePath);
+    const Entry *entry = m_memoryCache.object(filePath);
+    if (!entry || !modified.isValid() || entry->made >= modified || modified > QDateTime::currentDateTime()) return entry;
+    m_memoryCache.remove(filePath);
+    return false;
 }
 
 QIcon ThumbnailProvider::getThumbnail(const QString &filePath) const {
     QMutexLocker locker(&m_mutex);
-    QIcon *icon = m_memoryCache.object(filePath);
-    return icon ? *icon : QIcon();
+    const Entry *entry = m_memoryCache.object(filePath);
+    return entry ? entry->icon : QIcon();
 }
 
 bool ThumbnailProvider::isRequested(const QString &filePath) const {
@@ -174,6 +178,67 @@ void ThumbnailProvider::cancelAllRequests() {
     // Another folder is opening: keep the latest few, for going back, and let the rest go.
     m_memoryCache.setMaxCost(kRoom / 8);
     m_memoryCache.setMaxCost(kRoom);
+}
+
+bool ThumbnailProvider::isSelfContained(QImageReader &reader) {
+    if (!reader.format().startsWith("svg")) return true;
+    QFile file(reader.fileName());
+    if (!file.open(QIODevice::ReadOnly) || file.size() > 8 * 1024 * 1024) return false;
+    if (file.peek(2) == "\x1f\x8b") return false;    // ponytail: compressed drawings get no preview, unpack them here if missed
+
+    // A drawing can also use its own parts over and over, each of those using others, until a page of
+    // text takes hours to draw. So count what would be drawn: every element with an id is a part,
+    // and leads to the parts inside it and those it names.
+    struct Part { qint64 elements = 0; QList<int> inside; QStringList named; qint64 cost = -1; bool open = false; };
+    QList<Part> parts(1);
+    QHash<QString, int> byId;
+    QList<int> stack { 0 };             // the part each open element belongs to
+    bool styled = false, tiled = false;
+    static const QRegularExpression reference("url\\(\\s*['\"]?#([^)'\"]+)");
+    QXmlStreamReader xml(&file);
+    while (!xml.atEnd()) {
+        const auto token = xml.readNext();
+        if (token == QXmlStreamReader::ProcessingInstruction && xml.processingInstructionTarget() == u"xml-stylesheet") return false;
+        if (token == QXmlStreamReader::Characters && xml.text().contains(u"@import")) return false;
+        if (token == QXmlStreamReader::Characters && xml.text().contains(u"url(")) styled = true;
+        if (token == QXmlStreamReader::EndElement && stack.size() > 1) stack.removeLast();
+        if (token != QXmlStreamReader::StartElement) continue;
+        if (stack.size() > 200) return false;
+        const auto name = xml.name();
+        if (name == u"pattern" || name == u"mask" || name == u"marker") tiled = true;
+        int part = stack.last();
+        const auto attributes = xml.attributes();
+        for (const QXmlStreamAttribute &a : attributes) {
+            if (a.name() != u"id") continue;
+            parts[part].inside << int(parts.size());
+            part = int(parts.size());
+            parts << Part();
+            byId.insert(a.value().toString(), part);
+            break;
+        }
+        parts[part].elements++;
+        for (const QXmlStreamAttribute &a : attributes) {
+            const QString value = a.value().trimmed().toString();
+            if (a.name() == u"href" && value.startsWith('#')) parts[part].named << value.mid(1);
+            else if (a.name() == u"href" && name.compare(u"image", Qt::CaseInsensitive) == 0 && !value.startsWith("data:")) return false;
+            for (auto it = reference.globalMatch(value); it.hasNext(); ) parts[part].named << it.next().captured(1);
+        }
+        stack << part;
+    }
+    if (styled && tiled) return false;       // which part a style sheet repeats is not worked out here
+    constexpr qint64 kMost = 100000;
+    std::function<qint64(int, int)> costOf = [&](int i, int depth) -> qint64 {
+        if (parts[i].cost >= 0) return parts[i].cost;
+        if (parts[i].open || depth > 200) return kMost;       // goes round in circles
+        parts[i].open = true;
+        qint64 sum = parts[i].elements;
+        for (const int in : std::as_const(parts[i].inside)) sum += sum < kMost ? costOf(in, depth + 1) : 0;
+        for (const QString &id : std::as_const(parts[i].named))
+            if (const int at = byId.value(id, -1); at >= 0 && sum < kMost) sum += costOf(at, depth + 1);
+        parts[i].open = false;
+        return parts[i].cost = qMin(sum, kMost);
+    };
+    return costOf(0, 0) < kMost;
 }
 
 bool ThumbnailProvider::isSupportedMime(const QString &mimeType) {
@@ -209,7 +274,7 @@ QString ThumbnailProvider::getThumbnailCachePath(const QString &filePath, int si
 }
 
 void ThumbnailProvider::requestThumbnail(const QString &filePath, const QString &mimeType) {
-    if (!isSupportedMime(mimeType)) return;
+    if (!isSupportedMime(mimeType) || UserEnvironment::isElevated()) return;     // no decoding as root unasked
 
     QMutexLocker locker(&m_mutex);
     if (m_memoryCache.contains(filePath) || m_pendingRequests.contains(filePath)) {

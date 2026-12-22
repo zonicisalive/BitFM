@@ -1,4 +1,5 @@
 #include "FileViewWidget.h"
+#include "ActionRegistry.h"
 #include <QCoreApplication>
 #include <utility>
 #include "ThemeManager.h"
@@ -71,7 +72,10 @@ public:
         QTimer::singleShot(0, edit, [edit, end = dot > 0 ? dot : int(name.size())]() { edit->setSelection(0, end); });   // after the view's selectAll()
         FileViewWidget *view = m_fileView;
         view->setRenaming(true);
-        QObject::connect(edit, &QObject::destroyed, view, [view]() { view->setRenaming(false); });
+        // When the whole window goes, the view may be half gone too by the time its editor is.
+        QObject::connect(edit, &QObject::destroyed, view, [guard = static_cast<QObject*>(view)]() {
+            if (auto *whole = qobject_cast<FileViewWidget*>(guard)) whole->setRenaming(false);
+        });
         return edit;
     }
     void setEditorData(QWidget *, const QModelIndex &) const override {}   // filled once above: an update must not undo typing
@@ -526,7 +530,7 @@ static QString askName(QWidget *parent, const QString &title, const QString &lab
 FileViewWidget::FileViewWidget(FileSystemModel *model, FileFilterProxyModel *proxyModel, QWidget *parent)
     : QWidget(parent), m_sourceModel(model), m_proxyModel(proxyModel)
 {
-    connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, &FileViewWidget::updateViews);
+    connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, [this]() { m_cutKnown = false; updateViews(); });
 
     QVBoxLayout *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -701,7 +705,7 @@ bool FileViewWidget::hasClipboardFiles() const {
             QStringList lines = mime->text().split('\n', Qt::SkipEmptyParts);
             for (const QString &l : lines) {
                 QString trimmed = l.trimmed();
-                if (trimmed.startsWith("file://") || QFile::exists(trimmed)) return true;
+                if (trimmed.startsWith("file://") || (trimmed.startsWith('/') && QFile::exists(trimmed))) return true;
             }
         }
     }
@@ -753,7 +757,7 @@ QStringList FileViewWidget::getClipboardPaths(bool *outIsCut) const {
                 if (trimmed.startsWith("file://")) {
                     QUrl u(trimmed);
                     if (u.isLocalFile()) paths.append(u.toLocalFile());
-                } else if (QFile::exists(trimmed)) {
+                } else if (trimmed.startsWith('/') && QFile::exists(trimmed)) {
                     paths.append(trimmed);
                 }
             }
@@ -766,14 +770,21 @@ QStringList FileViewWidget::getClipboardPaths(bool *outIsCut) const {
 
 bool FileViewWidget::isPathCut(const QString &path) const {
     if (path.isEmpty()) return false;
-    bool isCut = false;
-    QStringList clip = getClipboardPaths(&isCut);
-    if (!isCut || clip.isEmpty()) return false;
-    QString clean = QDir::cleanPath(path);
-    for (const QString &p : clip) {
-        if (QDir::cleanPath(p) == clean) return true;
+    if (!m_cutKnown) {            // asked for every cell painted, so the clipboard is read once
+        m_cutKnown = true;
+        bool isCut = false;
+        const QStringList clip = getClipboardPaths(&isCut);
+        m_cutPaths.clear();
+        if (isCut) for (const QString &p : clip) m_cutPaths << QDir::cleanPath(p);
     }
-    return false;
+    return !m_cutPaths.isEmpty() && m_cutPaths.contains(QDir::cleanPath(path));
+}
+
+void FileViewWidget::sortBy(int col, Qt::SortOrder order) {
+    const QSignalBlocker quiet(m_tableView->horizontalHeader());     // it would write the column with the old order
+    m_tableView->horizontalHeader()->setSortIndicator(col, order);
+    m_proxyModel->sort(col, order);
+    m_tableView->horizontalHeader()->viewport()->update();
 }
 
 void FileViewWidget::updateViews() {
@@ -859,10 +870,11 @@ void FileViewWidget::setupTableView() {
     m_tableView->sortByColumn(sortCol, sortOrd);
     m_proxyModel->sort(sortCol, sortOrd);
 
-    connect(m_tableView->horizontalHeader(), &QHeaderView::sectionResized, this, [this]() {
-        AppSettings::instance().setHeaderState(m_tableView->horizontalHeader()->saveState());
-    });
+    const auto saveHeader = [this]() { AppSettings::instance().setHeaderState(m_tableView->horizontalHeader()->saveState()); };
+    connect(m_tableView->horizontalHeader(), &QHeaderView::sectionResized, this, saveHeader);
+    connect(m_tableView->horizontalHeader(), &QHeaderView::sectionMoved, this, saveHeader);
     connect(m_tableView->horizontalHeader(), &QHeaderView::sortIndicatorChanged, this, [this](int logicalIndex, Qt::SortOrder order) {
+        if (!m_followsSettings) { m_proxyModel->sort(logicalIndex, order); return; }
         AppSettings::instance().setSortColumn(logicalIndex);
         AppSettings::instance().setSortOrder(order);
         AppSettings::instance().setHeaderState(m_tableView->horizontalHeader()->saveState());
@@ -870,11 +882,7 @@ void FileViewWidget::setupTableView() {
     });
 
     connect(&AppSettings::instance(), &AppSettings::sortingChanged, this, [this](int col, Qt::SortOrder order) {
-        if (m_tableView->horizontalHeader()->sortIndicatorSection() != col ||
-            m_tableView->horizontalHeader()->sortIndicatorOrder() != order) {
-            m_tableView->sortByColumn(col, order);
-        }
-        m_proxyModel->sort(col, order);
+        if (m_followsSettings) sortBy(col, order);
     });
 
     connect(m_tableView, &QTableView::doubleClicked, this, &FileViewWidget::onItemDoubleClicked);
@@ -1795,7 +1803,7 @@ static QString askName(QWidget *parent, const QString &title, const QString &lab
 }
 
 void FileViewWidget::onNewFolderAction() {
-    if (refuseInArchive()) return;
+    if (refuseToWrite()) return;
     bool ok;
     QString name = askName(this, tr("New Folder"), tr("Folder Name:"), tr("New Folder"), &ok);
     if (ok && !name.trimmed().isEmpty()) {
@@ -1810,7 +1818,7 @@ void FileViewWidget::onNewFolderAction() {
 }
 
 void FileViewWidget::onNewFileAction() {
-    if (refuseInArchive()) return;
+    if (refuseToWrite()) return;
     bool ok;
     QString name = askName(this, tr("New File"), tr("File Name:"), "new_document.txt", &ok);
     if (ok && !name.trimmed().isEmpty()) {
@@ -1826,7 +1834,7 @@ void FileViewWidget::onNewFileAction() {
 
 // "Make Link" in Nautilus, "Paste as link" in Dolphin: a symlink beside the original.
 void FileViewWidget::onCreateLinkAction() {
-    if (refuseInArchive()) return;
+    if (refuseToWrite()) return;
     const QStringList selected = selectedPaths();
     const QString dir = m_sourceModel->currentDirectory();
     if (selected.isEmpty() || !dir.startsWith('/')) return;
@@ -1838,7 +1846,7 @@ void FileViewWidget::onCreateLinkAction() {
 }
 
 void FileViewWidget::onPasteAsLinkAction() {
-    if (refuseInArchive()) return;
+    if (refuseToWrite()) return;
     const QStringList sources = getClipboardPaths();
     const QString dir = m_sourceModel->currentDirectory();
     if (sources.isEmpty() || !dir.startsWith('/')) return;
@@ -1866,19 +1874,34 @@ void FileViewWidget::onCopyUriAction() {
     emit statusMessageRequested(tr("Copied %n URI(s)", "", uris.size()));
 }
 
+static QMap<QString, QStringList> byFolder(const QStringList &paths) {
+    QMap<QString, QStringList> out;
+    for (const QString &p : paths) out[QFileInfo(p).absolutePath()] << p;
+    return out;
+}
+
 // Copying into the same folder already yields "name (copy).ext", so duplication is just that.
 void FileViewWidget::onDuplicateAction() {
-    if (refuseInArchive()) return;
+    if (refuseToWrite()) return;
     const QStringList selected = selectedPaths();
     if (selected.isEmpty()) return;
-    const QString dir = QFileInfo(selected.first()).absolutePath();   // beside the original, also in search results
-    m_fileOps.copyFiles(selected, dir, this, [this](const JobResult &r) { selectAfterLoad(r.created); });
+    const auto folders = byFolder(selected);                          // beside each original, also in search results
+    for (auto it = folders.cbegin(); it != folders.cend(); ++it)
+        m_fileOps.copyFiles(it.value(), it.key(), this, [this](const JobResult &r) { selectAfterLoad(r.created); });
 }
 
 // What "Archives are read-only" means in practice: say so instead of failing halfway.
 bool FileViewWidget::refuseInArchive() {
     if (!Archive::isPath(m_sourceModel->currentDirectory())) return false;
     emit statusMessageRequested(tr("Archives cannot be changed here. Extract the files first."));
+    return true;
+}
+
+// What lies in the Trash is found again by its name there, so nothing in it is renamed or added.
+bool FileViewWidget::refuseToWrite() {
+    if (refuseInArchive()) return true;
+    if (!FileOperations::isTrashPath(m_sourceModel->currentDirectory())) return false;
+    emit statusMessageRequested(tr("Items in the Trash cannot be changed. Restore them first."));
     return true;
 }
 
@@ -1890,7 +1913,7 @@ void FileViewWidget::setRenaming(bool on) {
 bool FileViewWidget::commitRename(const QString &path, const QString &newName) {
     const QFileInfo info(path);
     const QString name = newName.trimmed();
-    if (name.isEmpty() || name == info.fileName()) return true;
+    if (name.isEmpty() || name == info.fileName() || newName == info.fileName()) return true;
     QString err;
     if (!m_fileOps.renameFile(path, name, &err)) {
         QMessageBox::warning(this, tr("Error"), err.isEmpty() ? tr("Failed to rename.") : err);
@@ -1903,7 +1926,7 @@ bool FileViewWidget::commitRename(const QString &path, const QString &newName) {
 
 void FileViewWidget::onRenameAction() {
     if (m_renaming) return;
-    if (refuseInArchive()) return;
+    if (refuseToWrite()) return;
     const QStringList selected = selectedPaths();
     if (selected.isEmpty()) return;
     if (selected.size() > 1) {
@@ -1920,7 +1943,7 @@ void FileViewWidget::onRenameAction() {
 }
 
 void FileViewWidget::onBatchRenameAction() {
-    if (refuseInArchive()) return;
+    if (refuseToWrite()) return;
     QStringList selected = selectedPaths();
     if (selected.isEmpty()) return;
 
@@ -2010,16 +2033,16 @@ static QStringList archivesIn(const QStringList &paths) {
 
 void FileViewWidget::onExtractHereAction() {
     const QStringList archives = archivesIn(selectedPaths());
-    if (archives.isEmpty()) return;
-    m_fileOps.extractArchives(archives, QFileInfo(archives.first()).absolutePath(), false, this,
-                              [this](const JobResult &r) { selectAfterLoad(r.created); });
+    const auto folders = byFolder(archives);
+    for (auto it = folders.cbegin(); it != folders.cend(); ++it)
+        m_fileOps.extractArchives(it.value(), it.key(), false, this, [this](const JobResult &r) { selectAfterLoad(r.created); });
 }
 
 void FileViewWidget::onExtractToFolderAction() {
     const QStringList archives = archivesIn(selectedPaths());
-    if (archives.isEmpty()) return;
-    m_fileOps.extractArchives(archives, QFileInfo(archives.first()).absolutePath(), true, this,
-                              [this](const JobResult &r) { selectAfterLoad(r.created); });
+    const auto folders = byFolder(archives);
+    for (auto it = folders.cbegin(); it != folders.cend(); ++it)
+        m_fileOps.extractArchives(it.value(), it.key(), true, this, [this](const JobResult &r) { selectAfterLoad(r.created); });
 }
 
 void FileViewWidget::onExtractToAction() {
@@ -2124,50 +2147,40 @@ void FileViewWidget::addCustomActions(QMenu &menu, const QStringList &selected) 
     }
 }
 
+static void showOutput(QWidget *parent, const QString &title, const QByteArray &text) {
+    QDialog dlg(parent);
+    dlg.setWindowTitle(title);
+    dlg.resize(650, 450);
+    auto *layout = new QVBoxLayout(&dlg);
+    auto *view = new QTextEdit(&dlg);
+    view->setReadOnly(true);
+    view->setFontFamily("monospace");
+    view->setPlainText(QString::fromUtf8(text));       // file contents: never markup
+    layout->addWidget(view);
+    dlg.exec();
+}
+
 void FileViewWidget::onGitDiffAction() {
-    QStringList selected = selectedPaths();
-    QString target = selected.isEmpty() ? m_sourceModel->currentDirectory() : selected.first();
-
-    QProcess proc;
-    proc.setWorkingDirectory(m_sourceModel->currentDirectory());
-    proc.start("git", { "--no-optional-locks", "-c", "core.fsmonitor=", "-c", "core.hooksPath=/dev/null",
-                        "diff", "--no-ext-diff", "--no-textconv", "--", target });
-    proc.waitForFinished(2000);
-    QString diff = QString::fromUtf8(proc.readAllStandardOutput());
-
-    if (diff.isEmpty()) {
-        QMessageBox::information(this, tr("Git Diff"), tr("No local modifications detected in '%1'.").arg(QFileInfo(target).fileName()));
-    } else {
-        QDialog dlg(this);
-        dlg.setWindowTitle(tr("Git Diff — %1").arg(QFileInfo(target).fileName()));
-        dlg.resize(650, 450);
-        QVBoxLayout *l = new QVBoxLayout(&dlg);
-        QTextEdit *te = new QTextEdit(&dlg);
-        te->setReadOnly(true);
-        te->setFontFamily("monospace");
-        te->setText(diff);
-        l->addWidget(te);
-        dlg.exec();
-    }
+    const QString dir = m_sourceModel->currentDirectory();
+    const QStringList selected = selectedPaths();
+    const QFileInfo target(selected.isEmpty() ? dir : selected.first());
+    // git knows only the real folder, but a link is a file of its own
+    const QString path = selected.isEmpty() ? target.canonicalFilePath() : QFileInfo(target.absolutePath()).canonicalFilePath() + "/" + target.fileName();
+    QByteArray diff;
+    if (!GitStatusProvider::run(GitStatusProvider::instance().getRepoRoot(dir),
+                                { "diff", "--no-ext-diff", "--no-textconv", "--submodule=short", "--ignore-submodules=dirty", "--", path }, 2000, &diff))
+        QMessageBox::warning(this, tr("Git Diff"), tr("Git could not read this repository."));
+    else if (diff.isEmpty())
+        QMessageBox::information(this, tr("Git Diff"), tr("No local modifications detected in '%1'.").arg(target.fileName()));
+    else showOutput(this, tr("Git Diff — %1").arg(target.fileName()), diff);
 }
 
 void FileViewWidget::onGitLogAction() {
-    QProcess proc;
-    proc.setWorkingDirectory(m_sourceModel->currentDirectory());
-    proc.start("git", { "log", "--oneline", "-n", "20" });
-    proc.waitForFinished(2000);
-    QString log = QString::fromUtf8(proc.readAllStandardOutput());
-
-    QDialog dlg(this);
-    dlg.setWindowTitle(tr("Git Log (Recent 20 commits)"));
-    dlg.resize(600, 400);
-    QVBoxLayout *l = new QVBoxLayout(&dlg);
-    QTextEdit *te = new QTextEdit(&dlg);
-    te->setReadOnly(true);
-    te->setFontFamily("monospace");
-    te->setText(log);
-    l->addWidget(te);
-    dlg.exec();
+    QByteArray log;
+    if (GitStatusProvider::run(GitStatusProvider::instance().getRepoRoot(m_sourceModel->currentDirectory()),
+                               { "log", "--no-show-signature", "--oneline", "-n", "20" }, 2000, &log))
+        showOutput(this, tr("Git Log (Recent 20 commits)"), log);
+    else QMessageBox::warning(this, tr("Git Log"), tr("Git could not read this repository."));
 }
 
 void FileViewWidget::onTrashAction() {
@@ -2246,7 +2259,7 @@ void FileViewWidget::onCutAction() {
 }
 
 void FileViewWidget::onPasteAction() {
-    if (refuseInArchive()) return;
+    if (refuseToWrite()) return;
     if (m_pickerMode) {      // a path copied as text is where to go, not something to copy here
         const QMimeData *mime = QGuiApplication::clipboard()->mimeData();
         const QString text = mime && !mime->hasUrls() && !mime->hasFormat("x-special/gnome-copied-files")
@@ -2264,14 +2277,15 @@ void FileViewWidget::onPasteAction() {
     }
 
     QString destDir = m_sourceModel->currentDirectory();
-    if (destDir.startsWith("tag:") || destDir.startsWith("recent:") || !QDir(destDir).exists()) {
-        destDir = UserEnvironment::realUserHome();
-    }
+    const bool inFolder = destDir.startsWith('/') && QFileInfo(destDir).isDir();
 
     // With a single folder selected, paste lands inside it, the way Dolphin does.
     const QStringList selection = selectedPaths();
     if (selection.size() == 1 && QFileInfo(selection.first()).isDir() && !srcPaths.contains(selection.first())) {
         destDir = selection.first();
+    } else if (!inFolder) {
+        emit statusMessageRequested(tr("Open a folder first, then paste there."));
+        return;
     }
 
     auto done = [this, destDir, srcPaths, isCut](const JobResult &r) {
@@ -2463,6 +2477,12 @@ void FileViewWidget::keyPressEvent(QKeyEvent *event) {
 bool FileViewWidget::handleKey(QKeyEvent *ke) {
     if (m_renaming) return true;   // Enter reaches the view after the name editor is done with it
     bool isCtrl = (ke->modifiers() & Qt::ControlModifier);
+    // In the main window these keys belong to the actions, where the user can change them. One that
+    // still arrives here has been given up, and must not do its old work.
+    if (!m_pickerMode && ActionRegistry::instance().action("file.copy")) {
+        for (const auto key : { QKeySequence::Copy, QKeySequence::Cut, QKeySequence::Paste, QKeySequence::SelectAll }) if (ke->matches(key)) return true;
+        if (ke->key() == Qt::Key_Delete || ke->key() == Qt::Key_F2) return true;
+    }
     if (ke->matches(QKeySequence::Copy) || (isCtrl && ke->key() == Qt::Key_C)) {
         onCopyAction();
         return true;

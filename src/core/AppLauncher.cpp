@@ -1,11 +1,14 @@
 #include "AppLauncher.h"
 #include <QDir>
 #include <QFileInfo>
-#include <QSettings>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QUrl>
 #include <QDebug>
+#include <QApplication>
+#include <QMessageBox>
+#include <QPushButton>
+#include "FileSystemModel.h"
 
 QIcon DesktopApp::icon() const {
     if (iconName.isEmpty()) return QIcon::fromTheme("application-x-executable");
@@ -62,73 +65,7 @@ AppLauncher& AppLauncher::instance() {
     return s_instance;
 }
 
-void AppLauncher::loadApps() {
-    m_cachedApps.clear();
-    QStringList appDirs = {
-        QDir::homePath() + "/.local/share/applications",
-        "/usr/local/share/applications",
-        "/usr/share/applications",
-        "/var/lib/flatpak/exports/share/applications",
-        QDir::homePath() + "/.local/share/flatpak/exports/share/applications"
-    };
-
-    QSet<QString> seenFiles;
-    for (const QString &dirPath : appDirs) {
-        QDir dir(dirPath);
-        if (!dir.exists()) continue;
-        for (const QFileInfo &fi : dir.entryInfoList({"*.desktop"}, QDir::Files)) {
-            QString base = fi.fileName();
-            if (seenFiles.contains(base)) continue;
-            seenFiles.insert(base);
-
-            QSettings ini(fi.absoluteFilePath(), QSettings::IniFormat);
-            ini.beginGroup("Desktop Entry");
-
-            if (ini.value("NoDisplay", false).toBool() || ini.value("Hidden", false).toBool()) {
-                ini.endGroup();
-                continue;
-            }
-            if (ini.value("Type", "Application").toString() != "Application") {
-                ini.endGroup();
-                continue;
-            }
-
-            DesktopApp app;
-            app.name = ini.value("Name").toString();
-            app.genericName = ini.value("GenericName").toString();
-            app.comment = ini.value("Comment").toString();
-            app.exec = ini.value("Exec").toString();
-            app.iconName = ini.value("Icon").toString();
-            app.desktopFile = base;
-            app.desktopPath = fi.absoluteFilePath();
-
-            QString mimes = ini.value("MimeType").toString();
-            if (!mimes.isEmpty()) {
-                app.mimeTypes = mimes.split(';', Qt::SkipEmptyParts);
-            }
-            QString cats = ini.value("Categories").toString();
-            if (!cats.isEmpty()) {
-                app.categories = cats.split(';', Qt::SkipEmptyParts);
-            }
-            ini.endGroup();
-
-            if (!app.name.isEmpty() && !app.exec.isEmpty()) {
-                m_cachedApps.append(app);
-            }
-        }
-    }
-
-    std::sort(m_cachedApps.begin(), m_cachedApps.end(), [](const DesktopApp &a, const DesktopApp &b) {
-        return QString::compare(a.name, b.name, Qt::CaseInsensitive) < 0;
-    });
-
-    m_loaded = true;
-}
-
-#include <QStandardPaths>
-#include <QDesktopServices>
-
-static DesktopApp parseDesktopFileDirectly(const QString &filePath) {
+static DesktopApp parseDesktopFileDirectly(const QString &filePath, bool *hidden = nullptr) {
     QFile f(filePath);
     if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) return DesktopApp();
 
@@ -153,12 +90,20 @@ static DesktopApp parseDesktopFileDirectly(const QString &filePath) {
 
         QString key = line.left(eqIdx).trimmed();
         QString val = line.mid(eqIdx + 1).trimmed();
+        if (key != "MimeType" && key != "Categories") {       // \s is a space, \\ a backslash
+            for (qsizetype i = val.indexOf('\\'); i >= 0 && i + 1 < val.size(); i = val.indexOf('\\', i + 1)) {
+                const char c = val[i + 1].toLatin1();
+                if (c == 's' || c == 'n' || c == 't' || c == 'r' || c == '\\') val.replace(i, 2, c == 's' ? ' ' : c == 'n' ? '\n' : c == 't' ? '\t' : c == 'r' ? '\r' : '\\');
+            }
+        }
 
         if (key == "Name" && app.name.isEmpty()) app.name = val;
         else if (key == "GenericName" && app.genericName.isEmpty()) app.genericName = val;
         else if (key == "Comment" && app.comment.isEmpty()) app.comment = val;
         else if (key == "Exec" && app.exec.isEmpty()) app.exec = val;
         else if (key == "Icon" && app.iconName.isEmpty()) app.iconName = val;
+        else if (hidden && (key == "NoDisplay" || key == "Hidden")) *hidden |= val == "true";
+        else if (hidden && key == "Type") *hidden |= val != "Application";
         else if (key == "MimeType") app.mimeTypes = val.split(';', Qt::SkipEmptyParts);
         else if (key == "Categories") app.categories = val.split(';', Qt::SkipEmptyParts);
     }
@@ -166,6 +111,44 @@ static DesktopApp parseDesktopFileDirectly(const QString &filePath) {
     if (app.name.isEmpty()) app.name = QFileInfo(filePath).completeBaseName();
     return app;
 }
+
+void AppLauncher::loadApps() {
+    m_cachedApps.clear();
+    QStringList appDirs = {
+        QDir::homePath() + "/.local/share/applications",
+        "/usr/local/share/applications",
+        "/usr/share/applications",
+        "/var/lib/flatpak/exports/share/applications",
+        QDir::homePath() + "/.local/share/flatpak/exports/share/applications"
+    };
+
+    QSet<QString> seenFiles;
+    for (const QString &dirPath : appDirs) {
+        QDir dir(dirPath);
+        if (!dir.exists()) continue;
+        for (const QFileInfo &fi : dir.entryInfoList({"*.desktop"}, QDir::Files)) {
+            QString base = fi.fileName();
+            if (seenFiles.contains(base)) continue;
+            seenFiles.insert(base);
+
+            bool hidden = false;
+            const DesktopApp app = parseDesktopFileDirectly(fi.absoluteFilePath(), &hidden);
+            if (hidden) continue;
+            if (!app.name.isEmpty() && !app.exec.isEmpty()) {
+                m_cachedApps.append(app);
+            }
+        }
+    }
+
+    std::sort(m_cachedApps.begin(), m_cachedApps.end(), [](const DesktopApp &a, const DesktopApp &b) {
+        return QString::compare(a.name, b.name, Qt::CaseInsensitive) < 0;
+    });
+
+    m_loaded = true;
+}
+
+#include <QStandardPaths>
+#include <QDesktopServices>
 
 static QStringList getSystemMimeAppsListFiles() {
     QStringList files;
@@ -453,11 +436,18 @@ bool AppLauncher::openPaths(const QStringList &filePaths) {
     }
 
     // 3. If it's an executable binary or script (.sh / .AppImage / ELF) with no assigned default app
-    if (fi.isExecutable() && !fi.isDir()) {
+    if (filePaths.size() == 1 && fi.isExecutable() && !fi.isDir()) {
         if (fi.suffix().compare("sh", Qt::CaseInsensitive) == 0 ||
             fi.suffix().compare("AppImage", Qt::CaseInsensitive) == 0 ||
             fi.suffix().isEmpty()) {
-            return QProcess::startDetached(fi.absoluteFilePath(), {});
+            // It may have come out of an archive under the name of a document.
+            QMessageBox box(QMessageBox::Warning, tr("Run Program"), tr("Run \"%1\"?").arg(FileItem::displayName(fi.fileName())),
+                            QMessageBox::NoButton, QApplication::activeWindow());
+            box.setInformativeText(tr("This is a program, not a document. It can do anything you can, so run it only if you trust where it came from."));
+            QPushButton *run = box.addButton(tr("Run"), QMessageBox::AcceptRole);
+            box.setDefaultButton(box.addButton(QMessageBox::Cancel));
+            box.exec();
+            return box.clickedButton() == run && QProcess::startDetached(fi.absoluteFilePath(), {});
         }
     }
 
@@ -502,8 +492,16 @@ bool AppLauncher::launchApp(const DesktopApp &app, const QStringList &filePaths)
         } else if (a == "%i" || a == "%c" || a == "%k" || a == "%d" || a == "%D" || a == "%n" || a == "%N" || a == "%m" || a == "%v") {
             continue;
         } else {
-            QString t = a;
-            t.replace("%%", "%");
+            QString t = a;                       // "--file=%f"; only the template is searched, never a name
+            for (qsizetype i = t.indexOf('%'); i >= 0 && i + 1 < t.size(); i = t.indexOf('%', i)) {
+                const char c = t[i + 1].toLatin1();
+                const bool url = c == 'u' || c == 'U', file = url || c == 'f' || c == 'F';
+                const QString first = filePaths.value(0);
+                const QString with = c == '%' ? QString("%") : !file || first.isEmpty() ? QString() : url ? QUrl::fromLocalFile(first).toString() : first;
+                t.replace(i, 2, with);
+                i += with.size();
+                consumedFiles |= file;
+            }
             out << t;
         }
     }

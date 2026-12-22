@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QSet>
 #include <QWidget>
 #include <QDeadlineTimer>
 #include <QTimer>
@@ -26,6 +27,8 @@ public:
 
     void setViewMode(ViewMode mode);
     ViewMode viewMode() const;
+    void sortBy(int column, Qt::SortOrder order);
+    void setFollowsSettings(bool on) { m_followsSettings = on; }     // sorted as the settings say
 
     void setGridIconSize(int size);
     static constexpr int kDefaultZoom = 56;
@@ -124,7 +127,8 @@ private:
     void compressSelected(const QString &format);
     void showArchiveMenu(QMenu &menu, const QStringList &selected);
     void addCustomActions(QMenu &menu, const QStringList &selected);
-    bool refuseInArchive();               // says so and returns true where nothing can be changed
+    bool refuseInArchive();
+    bool refuseToWrite();               // says so and returns true where nothing can be changed
     bool toggleFolderAt(const QPoint &pos);
     bool unfoldKey(int key);
     void updateGroupRows();
@@ -172,5 +176,8 @@ private:
     QStringList m_clipboardPaths;
     QStringList m_pendingSelectPaths;
     bool m_isCutOperation = false;
+    bool m_followsSettings = true;
+    mutable bool m_cutKnown = false;
+    mutable QSet<QString> m_cutPaths;
     bool m_inUpdateGrid = false;
 };

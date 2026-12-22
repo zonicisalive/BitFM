@@ -16,6 +16,7 @@ public:
 
     void activate();
     void deactivate();
+    void restore(const QString &text, bool isRegex, const SearchFilter &filter);     // shows a search that is already running
     bool isActive() const;
 
     void updateMatchCount(int matchCount, int totalCount);

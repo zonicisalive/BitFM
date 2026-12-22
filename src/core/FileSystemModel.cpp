@@ -14,6 +14,7 @@
 #include <QPainter>
 #include <QPixmap>
 #include <QDirIterator>
+#include <QSocketNotifier>
 #include <QThreadPool>
 #include <QRegularExpression>
 #include <algorithm>
@@ -21,6 +22,7 @@
 #include <cstring>
 #include <dirent.h>
 #include <fts.h>
+#include <sys/inotify.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -54,6 +56,12 @@ FileSystemModel::FileSystemModel(QObject *parent)
         if (m_currentPath.startsWith("tag:") || m_currentPath.startsWith("tags:")) refresh();
     });
 
+    m_writtenTimer.setSingleShot(true);
+    m_writtenTimer.setInterval(700);
+    connect(&m_writtenTimer, &QTimer::timeout, this, &FileSystemModel::showWrites);
+    m_inotify = ::inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (m_inotify >= 0) connect(new QSocketNotifier(m_inotify, QSocketNotifier::Read, this), &QSocketNotifier::activated, this, &FileSystemModel::readWrites);
+
     AppSettings &settings = AppSettings::instance();
     m_sortColumn = settings.sortColumn();
     m_sortOrder = settings.sortOrder();
@@ -61,7 +69,8 @@ FileSystemModel::FileSystemModel(QObject *parent)
     m_groupBy = static_cast<GroupBy>(settings.groupBy());
     connect(&settings, &AppSettings::sortingChanged, this, [this](int column, Qt::SortOrder order) {
         m_foldersFirst = AppSettings::instance().foldersFirst();
-        sort(column, order);
+        if (m_followsSettings) sort(column, order);
+        else sort(m_sortColumn, m_sortOrder);
     });
     connect(&settings, &AppSettings::groupByChanged, this, [this](int mode) { setGroupBy(static_cast<GroupBy>(mode)); });
 
@@ -116,7 +125,7 @@ QVariant FileSystemModel::data(const QModelIndex &index, int role) const {
         case Qt::DisplayRole:
             switch (index.column()) {
                 case ColName:
-                    return item.name;
+                    return FileItem::displayName(item.name);
                 case ColSize:
                     return item.isDirectory && item.folderSize >= 0 ? FileItem::formatFileSize(item.folderSize) : item.formattedSize;
                 case ColType:
@@ -132,7 +141,7 @@ QVariant FileSystemModel::data(const QModelIndex &index, int role) const {
         case Qt::DecorationRole:
             if (index.column() == ColName) {
                 if (!item.isDirectory && item.absolutePath.startsWith('/') && ThumbnailProvider::isSupportedMime(item.mimeTypeName)) {
-                    if (ThumbnailProvider::instance().hasThumbnail(item.absolutePath)) {
+                    if (ThumbnailProvider::instance().hasThumbnail(item.absolutePath, item.lastModified)) {
                         return ThumbnailProvider::instance().getThumbnail(item.absolutePath);
                     }
                     ThumbnailProvider::instance().requestThumbnail(item.absolutePath, item.mimeTypeName);
@@ -390,7 +399,9 @@ void FileSystemModel::setExpanded(const QString &folder, bool on) {
 
 void FileSystemModel::setReloadsPaused(bool paused) {
     m_reloadsPaused = paused;
-    if (!paused && std::exchange(m_reloadPending, false)) refresh();
+    if (paused) return;
+    if (m_heldResults) std::exchange(m_heldResults, nullptr)();
+    if (std::exchange(m_reloadPending, false)) refresh();
 }
 
 void FileSystemModel::setFolderSizesEnabled(bool on) {
@@ -505,6 +516,7 @@ Qt::DropActions FileSystemModel::supportedDropActions() const {
 
 FileSystemModel::~FileSystemModel() {
     m_isSearching = false;
+    if (m_inotify >= 0) ::close(m_inotify);
     QMutexLocker lock(&m_alive->mutex);
     m_alive->alive = false;
 }
@@ -608,6 +620,51 @@ void FileSystemModel::updateWatches() {
     const QSet<QString> have(now.cbegin(), now.cend());
     if (const QStringList drop = (have - wanted).values(); !drop.isEmpty()) m_watcher.removePaths(drop);
     if (const QStringList add = (wanted - have).values(); !add.isEmpty()) m_watcher.addPaths(add);
+
+    // The watcher above tells of names that come and go, not of a file growing or being saved in place.
+    if (m_inotify < 0) return;
+    for (auto it = m_writeWatches.begin(); it != m_writeWatches.end(); ) {
+        if (wanted.contains(it.key())) { ++it; continue; }
+        ::inotify_rm_watch(m_inotify, it.value());
+        it = m_writeWatches.erase(it);
+    }
+    for (const QString &dir : std::as_const(wanted)) {
+        if (m_writeWatches.contains(dir)) continue;
+        const int id = ::inotify_add_watch(m_inotify, QFile::encodeName(dir).constData(), IN_MODIFY | IN_CLOSE_WRITE | IN_ONLYDIR);
+        if (id >= 0) m_writeWatches.insert(dir, id);
+    }
+}
+
+void FileSystemModel::readWrites() {
+    alignas(inotify_event) char buffer[16384];
+    for (ssize_t n; (n = ::read(m_inotify, buffer, sizeof buffer)) > 0; ) {
+        for (const char *at = buffer; at < buffer + n; ) {
+            const auto *e = reinterpret_cast<const inotify_event*>(at);
+            at += sizeof(inotify_event) + e->len;
+            if (!e->len) continue;
+            const QString dir = m_writeWatches.key(e->wd);
+            if (dir.isEmpty()) continue;
+            bool &done = m_written[dir + (dir.endsWith('/') ? "" : "/") + QFile::decodeName(e->name)];
+            done = e->mask & IN_CLOSE_WRITE;
+        }
+    }
+    if (!m_written.isEmpty() && !m_writtenTimer.isActive()) m_writtenTimer.start();
+}
+
+void FileSystemModel::showWrites() {
+    if (m_reloadsPaused) { m_writtenTimer.start(); return; }
+    const auto written = std::exchange(m_written, {});
+    for (auto it = written.cbegin(); it != written.cend(); ++it) {
+        const int row = findRowByPath(it.key());
+        if (row < 0 || m_items[row].isDirectory) continue;
+        const QFileInfo info(it.key());
+        FileItem &item = m_items[row];
+        if (item.depth == 0) m_totalSize += info.size() - item.sizeBytes;
+        item.sizeBytes = info.size();
+        item.formattedSize = FileItem::formatFileSize(item.sizeBytes);
+        if (it.value()) item.lastModified = info.lastModified();     // a new time makes a new thumbnail, so only once it is whole
+        emit dataChanged(index(row, 0), index(row, ColumnCount - 1));
+    }
 }
 
 const FileItem* FileSystemModel::itemAt(int row) const {
@@ -808,8 +865,15 @@ FileItem FileSystemModel::makeItem(const QFileInfo &info, const QMimeDatabase &d
         }
     }
     if (item.isDirectory) {
-        const int count = QDir(item.absolutePath).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | (countHidden ? QDir::Hidden : QDir::Filters())).count();
-        item.formattedSize = (count == 0) ? tr("Empty") : (count == 1 ? tr("1 item") : tr("%1 items").arg(count));
+        // Many links to one huge folder would count it over and over, so a link's count stops early.
+        const int most = item.isSymlink ? 1000 : INT_MAX;
+        int count = 0;
+        if (DIR *dir = ::opendir(QFile::encodeName(item.absolutePath).constData())) {
+            while (const dirent *e = count < most ? ::readdir(dir) : nullptr)
+                if (e->d_name[0] != '.' || (countHidden && strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0)) ++count;
+            ::closedir(dir);
+        }
+        item.formattedSize = count == most ? tr("%1+ items").arg(count) : (count == 0) ? tr("Empty") : (count == 1 ? tr("1 item") : tr("%1 items").arg(count));
         item.mimeTypeName = "inode/directory";
         item.mimeComment = tr("Folder");
     } else {
@@ -918,12 +982,16 @@ void FileSystemModel::searchRecursive(const QString &pattern, bool isRegex, cons
         auto deliver = [&](bool finished) {
             QMutexLocker lock(&alive->mutex);
             if (!alive->alive) return;
-            QMetaObject::invokeMethod(this, [this, searchId, rootPath, items = found, finished]() mutable {
+            auto show = [this, searchId, rootPath, items = found, finished]() mutable {
                 if (!m_isSearching || m_alive->searchId != searchId) return;
                 for (FileItem &item : items) setIcon(item, m_mimeDb);
                 if (finished) { m_searchComplete = items.size() < kMaxHits; setSearchRunning(false); }
                 adopt(std::move(items));
                 emit directoryLoaded(rootPath, static_cast<int>(m_items.size()));
+            };
+            QMetaObject::invokeMethod(this, [this, show]() mutable {
+                if (m_reloadsPaused) m_heldResults = show;       // new rows would close the name editor
+                else show();
             }, Qt::QueuedConnection);
         };
 
@@ -1100,6 +1168,7 @@ void FileSystemModel::loadDirectoryInternal() {
             newItems.append(item);
         }
     } else if (m_currentPath.startsWith("recent:") || m_currentPath.startsWith("tag:")) {
+        RecentFilesProvider::instance().update();
         const QStringList paths = m_currentPath.startsWith("recent:") ? RecentFilesProvider::instance().recentFilePaths(80)
                                                                       : TagManager::instance().getFilesForTag(m_currentPath.mid(4));
         for (const QString &p : paths) {

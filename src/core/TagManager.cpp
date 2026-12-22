@@ -68,16 +68,39 @@ void TagManager::setTag(const QString &filePath, const QString &tagName) {
         return;
     }
 
+    loadFromSettings();        // another window may have changed them since
     m_fileTags.insert(filePath, tagName.toLower());
     saveToSettings();
     emit tagsChanged();
 }
 
 void TagManager::removeTag(const QString &filePath) {
+    loadFromSettings();
     if (m_fileTags.remove(filePath) > 0) {
         saveToSettings();
         emit tagsChanged();
     }
+}
+
+// A tag belongs to the file, so it goes along, and with a folder everything tagged inside it.
+void TagManager::followMoves(const QVector<QPair<QString, QString>> &moved) {
+    if (moved.isEmpty()) return;
+    loadFromSettings();
+    if (m_fileTags.isEmpty()) return;
+    const QHash<QString, QString> to(moved.cbegin(), moved.cend());
+    QHash<QString, QString> stay, go;
+    for (auto it = m_fileTags.cbegin(); it != m_fileTags.cend(); ++it) {
+        QString at = it.key();
+        while (at.size() > 1 && !to.contains(at)) at.truncate(qMax<qsizetype>(0, at.lastIndexOf('/')));
+        if (to.contains(at)) go.insert(to.value(at) + it.key().mid(at.size()), it.value());
+        else stay.insert(it.key(), it.value());
+    }
+    if (go.isEmpty()) return;
+    stay.insert(go);
+    m_fileTags.clear();
+    for (auto it = stay.cbegin(); it != stay.cend(); ++it) m_fileTags.insert(it.key(), it.value());
+    saveToSettings();
+    emit tagsChanged();
 }
 
 QString TagManager::getTag(const QString &filePath) const {

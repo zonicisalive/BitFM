@@ -131,6 +131,7 @@ sudo pacman -S --needed \
     qt6-base qt6-svg \
     udisks2 \
     ffmpegthumbnailer \
+    bubblewrap \
     ffmpeg \
     7zip \
     poppler-glib
@@ -145,6 +146,7 @@ sudo apt install -y \
     qt6-base-dev libqt6svg6-dev \
     libudisks2-dev \
     ffmpegthumbnailer \
+    bubblewrap \
     ffmpeg \
     p7zip-full \
     poppler-utils
@@ -158,10 +160,13 @@ sudo dnf install -y \
     qt6-qtbase-devel qt6-qtsvg-devel \
     udisks2-devel \
     ffmpegthumbnailer \
+    bubblewrap \
     ffmpeg \
     p7zip p7zip-plugins \
     poppler-utils
 ```
+
+`bubblewrap` is optional but recommended: with it, thumbnails, previews and archives are read by tools shut in a sandbox, without network or access to your other files.
 
 ---
 

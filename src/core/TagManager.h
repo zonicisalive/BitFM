@@ -23,6 +23,7 @@ public:
     static TagInfo tagByName(const QString &name);
 
     void setTag(const QString &filePath, const QString &tagName);
+    void followMoves(const QVector<QPair<QString, QString>> &moved);     // old path, new path
     void removeTag(const QString &filePath);
     QString getTag(const QString &filePath) const;
     QColor getTagColor(const QString &filePath) const;

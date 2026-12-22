@@ -283,5 +283,27 @@
     <message numerus="yes"><source>%n second(s) left</source><translation><numerusform>%n सेकंड शेष</numerusform><numerusform>%n सेकंड शेष</numerusform></translation></message>
     <message numerus="yes"><source>%n minute(s) left</source><translation><numerusform>%n मिनट शेष</numerusform><numerusform>%n मिनट शेष</numerusform></translation></message>
     <message numerus="yes"><source>%n hour(s) left</source><translation><numerusform>%n घंटा शेष</numerusform><numerusform>%n घंटे शेष</numerusform></translation></message>
+    <message><source>'%1' is a device, pipe or socket. Only .tar archives can hold those.</source><translation>'%1' एक डिवाइस, पाइप या सॉकेट है। इन्हें केवल .tar आर्काइव में रखा जा सकता है।</translation></message>
+    <message><source>'%1' is inside a folder in the Trash. Restore that folder instead.</source><translation>'%1' ट्रैश के एक फ़ोल्डर के अंदर है। इसके बजाय उस फ़ोल्डर को पुनर्स्थापित करें।</translation></message>
+    <message><source>'%1' is not a valid name.</source><translation>'%1' मान्य नाम नहीं है।</translation></message>
+    <message><source>'%1' is not a valid server address.</source><translation>'%1' मान्य सर्वर पता नहीं है।</translation></message>
+    <message><source>%1+ items</source><translation>%1+ आइटम</translation></message>
+    <message><source>Conflict detected: a target name is duplicated, already exists or is not valid.</source><translation>टकराव: कोई नया नाम दोहराया गया है, पहले से मौजूद है या मान्य नहीं है।</translation></message>
+    <message><source>Git could not read this repository.</source><translation>Git इस रिपॉज़िटरी को नहीं पढ़ सका।</translation></message>
+    <message><source>Invalid Name</source><translation>अमान्य नाम</translation></message>
+    <message><source>iPhone or iPad</source><translation>iPhone या iPad</translation></message>
+    <message><source>Items in the Trash cannot be changed. Restore them first.</source><translation>ट्रैश के आइटम बदले नहीं जा सकते। पहले उन्हें पुनर्स्थापित करें।</translation></message>
+    <message><source>It is a link to: %1</source><translation>यह इसका लिंक है: %1</translation></message>
+    <message><source>It is taking too long. It may still be busy, so do not unplug it yet.</source><translation>इसमें बहुत समय लग रहा है। यह अभी व्यस्त हो सकता है, इसलिए इसे अभी न निकालें।</translation></message>
+    <message><source>Only folders that are not in Favorites yet can be added</source><translation>केवल वे फ़ोल्डर जोड़े जा सकते हैं जो अभी पसंदीदा में नहीं हैं</translation></message>
+    <message><source>Open a folder first, then paste there.</source><translation>पहले कोई फ़ोल्डर खोलें, फिर वहाँ पेस्ट करें।</translation></message>
+    <message><source>Run</source><translation>चलाएँ</translation></message>
+    <message><source>Run "%1"?</source><translation>"%1" चलाएँ?</translation></message>
+    <message><source>Run Program</source><translation>प्रोग्राम चलाएँ</translation></message>
+    <message><source>The last command is still running. Press Ctrl+C to stop it.</source><translation>पिछला कमांड अभी चल रहा है। रोकने के लिए Ctrl+C दबाएँ।</translation></message>
+    <message><source>The pattern is not a valid regular expression.</source><translation>पैटर्न मान्य रेगुलर एक्सप्रेशन नहीं है।</translation></message>
+    <message><source>There is not enough free space to unpack it.</source><translation>इसे खोलने के लिए पर्याप्त खाली जगह नहीं है।</translation></message>
+    <message><source>This is a program, not a document. It can do anything you can, so run it only if you trust where it came from.</source><translation>यह एक प्रोग्राम है, दस्तावेज़ नहीं। यह वह सब कर सकता है जो आप कर सकते हैं, इसलिए इसे तभी चलाएँ जब आपको इसके स्रोत पर भरोसा हो।</translation></message>
+    <message><source>It holds too many files to list. It can still be extracted.</source><translation>इसमें दिखाने के लिए बहुत अधिक फ़ाइलें हैं। इसे फिर भी निकाला जा सकता है।</translation></message>
 </context>
 </TS>

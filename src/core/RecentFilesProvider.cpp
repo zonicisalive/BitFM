@@ -1,4 +1,5 @@
 #include "RecentFilesProvider.h"
+#include "UserEnvironment.h"
 #include <QFile>
 #include <QFileInfo>
 #include <QDir>
@@ -18,12 +19,23 @@ RecentFilesProvider::RecentFilesProvider(QObject *parent)
 }
 
 void RecentFilesProvider::reload() {
-    m_items.clear();
-    parseXbel();
+    update();
     emit recentFilesChanged();
 }
 
-#include "UserEnvironment.h"
+// Reads the list again if another program changed it, and keeps what was opened from here.
+void RecentFilesProvider::update() {
+    const QFileInfo file(UserEnvironment::userRecentXbelPath());
+    if (file.lastModified() == m_read) return;
+    m_read = file.lastModified();
+    m_items.clear();
+    parseXbel();
+    for (auto it = m_opened.cbegin(); it != m_opened.cend(); ++it) {
+        m_items.removeIf([&it](const RecentItem &item) { return item.path == it.key(); });
+        if (QFileInfo::exists(it.key())) m_items.append({ it.key(), QString(), it.value() });
+    }
+    std::sort(m_items.begin(), m_items.end(), [](const RecentItem &a, const RecentItem &b) { return a.visitedTime > b.visitedTime; });
+}
 
 void RecentFilesProvider::parseXbel() {
     QString xbelPath = UserEnvironment::userRecentXbelPath();
@@ -102,6 +114,7 @@ void RecentFilesProvider::addRecentFile(const QString &path) {
     if (path.isEmpty()) return;
     QFileInfo fi(path);
     if (!fi.exists()) return;
+    m_opened.insert(fi.absoluteFilePath(), QDateTime::currentDateTime());
 
     for (int i = 0; i < m_items.size(); ++i) {
         if (m_items[i].path == fi.absoluteFilePath()) {

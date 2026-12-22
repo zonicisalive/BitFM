@@ -1,4 +1,6 @@
 #include "TerminalDrawerWidget.h"
+#include <csignal>
+#include <unistd.h>
 #include <QPainter>
 #include "ThemeManager.h"
 #include "UserEnvironment.h"
@@ -12,6 +14,27 @@
 #include <QRegularExpression>
 #include <QApplication>
 #include <QIcon>
+
+// A file name as one word of a bash command. Names can hold ; $( ` and the like.
+static QString shellWord(const QString &name) {
+    QString out;
+    for (const QChar c : name) {
+        if (c == '\n') { out += "$'\\n'"; continue; }
+        if (c.unicode() < 128 && !c.isLetterOrNumber() && !QString("_./-+,:@%").contains(c)) out += '\\';
+        out += c;
+    }
+    return out;
+}
+
+// The other way round, for looking up what was typed.
+static QString plainWord(const QString &word) {
+    QString out;
+    for (qsizetype i = 0; i < word.size(); ++i) {
+        if (word[i] == '\\' && i + 1 < word.size()) ++i;
+        out += word[i];
+    }
+    return out;
+}
 
 static QString ansiToHtml(const QString &text) {
     QString html;
@@ -299,7 +322,7 @@ void TerminalDrawerWidget::setupUi() {
     appendHtmlOutput(QString(
         "<span style='color: %1; font-weight: bold;'>BitFM Integrated Shell</span> "
         "<span style='color: %2;'>· Ready in %3</span><br/>"
-    ).arg(ThemeManager::ACCENT, ThemeManager::TEXT_MUTED, m_currentDir));
+    ).arg(ThemeManager::ACCENT, ThemeManager::TEXT_MUTED, m_currentDir.toHtmlEscaped()));
 }
 
 void TerminalDrawerWidget::setDirectory(const QString &dirPath) {
@@ -340,15 +363,19 @@ void TerminalDrawerWidget::appendHtmlOutput(const QString &html) {
 
 void TerminalDrawerWidget::appendPlainTextOutput(const QString &text, const QString &color) {
     if (!color.isEmpty()) {
-        appendHtmlOutput(QString("<span style='color: %1;'>%2</span>").arg(color, text.toHtmlEscaped().replace("\n", "<br>")));
+        appendHtmlOutput(QString("<span style='white-space: pre-wrap; color: %1;'>%2</span>").arg(color, text.toHtmlEscaped().replace("\n", "<br>")));
     } else {
-        appendHtmlOutput(ansiToHtml(text));
+        appendHtmlOutput("<span style='white-space: pre-wrap;'>" + ansiToHtml(text) + "</span>");
     }
 }
 
 void TerminalDrawerWidget::executeCommand() {
     QString cmd = m_cmdInput->text().trimmed();
     if (cmd.isEmpty()) return;
+    if (m_process && m_process->state() != QProcess::NotRunning) {
+        appendPlainTextOutput(tr("The last command is still running. Press Ctrl+C to stop it.") + "\n", "#f9e2af");
+        return;
+    }
 
     m_history.append(cmd);
     m_historyIndex = m_history.size();
@@ -365,20 +392,26 @@ void TerminalDrawerWidget::executeCommand() {
 
     // Format rich prompt badge in console
     QString promptHtml = QString(
-        "<div style='margin-top: 8px;'>"
+        "<span style='white-space: pre-wrap;'>"
         "<span style='color: #89b4fa; font-weight: bold;'>%1</span>"
         "<span style='color: #6c7086;'>@</span>"
         "<span style='color: #a6e3a1; font-weight: bold;'>bitfm</span> "
         "<span style='color: #f9e2af;'>%2</span> "
         "<span style='color: #cba6f7; font-weight: bold;'>❯</span> "
         "<span style='color: %4; font-weight: 600;'>%3</span>"
-        "</div>"
-    ).arg(user, shortDir, cmd.toHtmlEscaped(), ThemeManager::TEXT_PRIMARY);
+        "</span>"
+    ).arg(user.toHtmlEscaped(), shortDir.toHtmlEscaped(), cmd.toHtmlEscaped(), ThemeManager::TEXT_PRIMARY);
 
+    // A line of its own: what follows would otherwise start right behind the command.
+    m_console->moveCursor(QTextCursor::End);
+    if (!m_console->textCursor().atBlockStart()) m_console->textCursor().insertBlock();
     appendHtmlOutput(promptHtml);
+    m_console->textCursor().insertBlock();
+    m_console->moveCursor(QTextCursor::End);
 
     // Built-in cd command
-    if (cmd == "cd" || cmd.startsWith("cd ")) {
+    static const QRegularExpression shellSyntax("[&|;<>()$`\"'*?]");
+    if (cmd == "cd" || (cmd.startsWith("cd ") && !cmd.contains(shellSyntax))) {
         QString targetDir = cmd.mid(2).trimmed();
         if (targetDir.isEmpty() || targetDir == "~") {
             m_currentDir = home;
@@ -387,7 +420,7 @@ void TerminalDrawerWidget::executeCommand() {
                 targetDir.replace(0, 1, home);
             }
             QDir d(m_currentDir);
-            if (d.cd(targetDir)) {
+            if (d.cd(targetDir) || d.cd(plainWord(targetDir))) {
                 m_currentDir = d.absolutePath();
             } else {
                 appendHtmlOutput(QString("<span style='color: #f38ba8;'>cd: no such file or directory: %1</span><br/>").arg(targetDir.toHtmlEscaped()));
@@ -405,14 +438,7 @@ void TerminalDrawerWidget::executeCommand() {
         return;
     }
 
-    if (m_process) {
-        if (m_process->state() != QProcess::NotRunning) {
-            m_process->kill();
-            m_process->waitForFinished(300);
-        }
-        delete m_process;
-    }
-
+    delete m_process;
     m_process = new QProcess(this);
     m_process->setWorkingDirectory(m_currentDir);
 
@@ -420,7 +446,12 @@ void TerminalDrawerWidget::executeCommand() {
     env.insert("CLICOLOR", "1");
     env.insert("CLICOLOR_FORCE", "1");
     env.insert("TERM", "xterm-256color");
+    env.insert("PWD", m_currentDir);
+    const QString endedIn = m_endedIn.isValid() ? m_endedIn.filePath("folder") : QString();
+    QFile::remove(endedIn);
+    env.insert("BITFM_ENDED_IN", endedIn);
     m_process->setProcessEnvironment(env);
+    m_process->setChildProcessModifier([]() { ::setsid(); });      // so Ctrl+C reaches everything the command started
 
     connect(m_process, &QProcess::readyReadStandardOutput, this, &TerminalDrawerWidget::onProcessReadyRead);
     connect(m_process, &QProcess::readyReadStandardError, this, &TerminalDrawerWidget::onProcessReadyRead);
@@ -428,7 +459,7 @@ void TerminalDrawerWidget::executeCommand() {
             this, [this](int code, QProcess::ExitStatus) { onProcessFinished(code); });
 
     // Run command inside bash with color aliases
-    m_process->start("/bin/bash", { "-c", cmd });
+    m_process->start("/bin/bash", { "-c", "trap 'pwd > \"$BITFM_ENDED_IN\"' EXIT; " + cmd });
 }
 
 void TerminalDrawerWidget::onProcessReadyRead() {
@@ -442,7 +473,17 @@ void TerminalDrawerWidget::onProcessReadyRead() {
 
 void TerminalDrawerWidget::onProcessFinished(int exitCode) {
     Q_UNUSED(exitCode);
+    onProcessReadyRead();
     appendHtmlOutput("<br/>");
+    QFile ended(m_endedIn.filePath("folder"));               // "cd build && make" leaves us in build
+    if (!m_process || !ended.open(QIODevice::ReadOnly)) return;
+    QByteArray dir = ended.readAll();
+    if (dir.endsWith('\n')) dir.chop(1);
+    const QString now = QFile::decodeName(dir);
+    if (now == m_process->workingDirectory() || !QFileInfo(now).isDir()) return;
+    m_currentDir = now;
+    updatePromptDisplay();
+    emit directoryChanged(m_currentDir);
 }
 
 void TerminalDrawerWidget::openInExternalTerminal() {
@@ -456,7 +497,8 @@ void TerminalDrawerWidget::handleTabCompletion() {
     QString text = m_cmdInput->text();
     int cursor = m_cmdInput->cursorPosition();
     QString before = text.left(cursor);
-    int lastSpace = before.lastIndexOf(' ');
+    qsizetype lastSpace = before.lastIndexOf(' ');
+    while (lastSpace > 0 && before[lastSpace - 1] == '\\') lastSpace = before.lastIndexOf(' ', lastSpace - 1);   // part of a name
     QString word = (lastSpace == -1) ? before : before.mid(lastSpace + 1);
 
     if (word.isEmpty()) return;
@@ -468,12 +510,17 @@ void TerminalDrawerWidget::handleTabCompletion() {
         int slash = word.lastIndexOf('/');
         subDir = word.left(slash + 1);
         prefix = word.mid(slash + 1);
-        dir.cd(subDir);
+        dir.cd(plainWord(subDir));
     }
+    prefix = plainWord(prefix);
 
-    QStringList matches = dir.entryList(QStringList() << prefix + "*", QDir::AllEntries | QDir::NoDotAndDotDot);
+    QStringList matches;
+    const QDir::Filters hidden = prefix.startsWith('.') ? QDir::Hidden : QDir::Filters();
+    for (const QString &name : dir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot | hidden))
+        if (name.startsWith(prefix, Qt::CaseInsensitive)) matches << name;
     if (matches.size() == 1) {
-        QString completion = subDir + matches.first();
+        if (subDir.isEmpty() && matches.first().startsWith('-')) subDir = "./";      // a file, not an option
+        QString completion = subDir + shellWord(matches.first());
         if (QFileInfo(dir.absoluteFilePath(matches.first())).isDir()) completion += "/";
         QString newText = text.left(lastSpace + 1) + completion + text.mid(cursor);
         m_cmdInput->setText(newText);
@@ -486,6 +533,10 @@ void TerminalDrawerWidget::handleTabCompletion() {
 bool TerminalDrawerWidget::eventFilter(QObject *watched, QEvent *event) {
     if (watched == m_cmdInput && event->type() == QEvent::KeyPress) {
         QKeyEvent *k = static_cast<QKeyEvent*>(event);
+        if (k->matches(QKeySequence::Copy) && !m_cmdInput->hasSelectedText() && m_process && m_process->state() != QProcess::NotRunning) {
+            ::kill(-pid_t(m_process->processId()), SIGINT);
+            return true;
+        }
         if (k->key() == Qt::Key_Up) {
             if (!m_history.isEmpty()) {
                 m_historyIndex = qBound(0, m_historyIndex - 1, m_history.size() - 1);

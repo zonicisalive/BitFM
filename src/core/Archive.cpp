@@ -1,4 +1,6 @@
 #include "Archive.h"
+#include "Sandbox.h"
+#include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
@@ -135,10 +137,23 @@ static QString unescape(const QString &s) {
     return QString::fromUtf8(out);
 }
 
+// Kilobytes can describe millions of empty files, which would then all be held in memory.
+static std::function<bool(const QString &, qint64)> upTo(qint64 *seen) {
+    return [seen](const QString &chunk, qint64) { return (*seen += chunk.size()) < (64 << 20); };
+}
+static Listing tooLong() {
+    Listing l;
+    l.error = QCoreApplication::translate("Archive", "It holds too many files to list. It can still be extracted.");
+    return l;
+}
+
 static Listing listTar(const QString &file) {
     Listing l;
     QString out;
-    const int rc = run("tar", { "-tvf", file, "--full-time", "--quoting-style=escape", "--numeric-owner" }, QString(), QString(), &out, {});
+    qint64 seen = 0;
+    const auto [tool, args] = Sandbox::wrap("tar", { "-tvf", file, "--full-time", "--quoting-style=escape", "--numeric-owner" }, { file });
+    const int rc = run(tool, args, QString(), QString(), &out, upTo(&seen));
+    if (seen >= (64 << 20)) return tooLong();
     static const QRegularExpression rx("^([-dlhbcps])(\\S{9})\\S*\\s+\\S+\\s+(\\d+|\\d+,\\d+)\\s+(\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d)(?:\\.\\d+)? (.*)$");
     for (const QString &line : out.split('\n', Qt::SkipEmptyParts)) {
         const auto m = rx.match(line);
@@ -164,7 +179,12 @@ static Listing listTar(const QString &file) {
 static Listing list7z(const QString &file, const QString &password) {
     Listing l;
     QString out;
-    const int rc = run("7z", { "l", "-slt", "-ba", "-sccUTF-8", "--", file }, QString(), password, &out, {});
+    qint64 seen = 0;
+    const QString real = QFileInfo(file).canonicalFilePath();
+    // The folder, not the file alone: an archive can come in several parts.
+    const auto [tool, args] = Sandbox::wrap("7z", { "l", "-slt", "-ba", "-sccUTF-8", "--", real }, { QFileInfo(real).absolutePath() });
+    const int rc = run(tool, args, QString(), password, &out, upTo(&seen));
+    if (seen >= (64 << 20)) return tooLong();
     Entry e;
     bool open = false;
     auto flush = [&]() { if (open && !e.path.isEmpty()) l.entries << e; open = false; e = Entry(); };

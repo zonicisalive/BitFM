@@ -43,6 +43,12 @@ struct FileItem {
 
     qint64 effectiveSize() const { return isDirectory ? qMax<qint64>(0, folderSize) : sizeBytes; }
 
+    // The name as it is shown. A right-to-left override makes "cod.exe" read as "exe.doc".
+    static QString displayName(QString name) {
+        for (QChar &c : name) if (c == QChar(0x202D) || c == QChar(0x202E)) c = QChar(0xFFFD);
+        return name;
+    }
+
     static QString formatFileSize(qint64 bytes) {
         if (bytes < 0) return "--";
         if (bytes < 1024) return QString("%1 B").arg(bytes);

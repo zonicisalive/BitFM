@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QHash>
 #include <QStringList>
 #include <QDateTime>
 
@@ -19,6 +20,7 @@ public:
     QStringList recentFilePaths(int maxCount = 100) const;
     QList<RecentItem> recentItems(int maxCount = 100) const;
     void addRecentFile(const QString &path);
+    void update();
 
 signals:
     void recentFilesChanged();
@@ -33,4 +35,6 @@ private:
     void parseXbel();
 
     QList<RecentItem> m_items;
+    QHash<QString, QDateTime> m_opened;
+    QDateTime m_read;
 };

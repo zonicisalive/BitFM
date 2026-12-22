@@ -226,6 +226,19 @@ void SearchBarWidget::deactivate() {
     refreshLook();
 }
 
+void SearchBarWidget::restore(const QString &text, bool isRegex, const SearchFilter &filter) {
+    const QSignalBlocker quietText(m_lineEdit), quietButton(m_regexBtn);
+    m_lineEdit->setText(text);
+    m_regexBtn->setChecked(isRegex);
+    m_filter = filter;
+    m_filterBtn->setChecked(filter.isActive());
+    m_lineEdit->setPlaceholderText(filter.contents ? tr("Text to look for inside files") : tr("Filter by name"));
+    buildFilterMenu();
+    m_countText.clear();
+    m_matchCountLabel->hide();
+    refreshLook();
+}
+
 bool SearchBarWidget::isActive() const {
     return isVisible() && (!m_lineEdit->text().isEmpty() || m_filter.narrows());
 }
@@ -248,7 +261,7 @@ void SearchBarWidget::updateMatchCount(int matchCount, int totalCount) {
 void SearchBarWidget::onTextChanged(const QString &text) {
     // "/", "~", "./" or a pasted file:// URL is a location, not a name to filter by:
     // hand it to the location editor instead of reporting "No matches".
-    if (UserEnvironment::looksLikePath(text)) {
+    if (!m_filter.contents && UserEnvironment::looksLikePath(text)) {
         const QString location = text.trimmed();
         deactivate();
         emit searchClosed();

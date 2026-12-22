@@ -14,7 +14,7 @@ public:
 
     void highlightPath(const QString &path);
     void hideMenu();     // file dialogs: its entries belong to the main window
-    void addBookmark(const QString &path, const QString &customTitle = QString());
+    bool addBookmark(const QString &path, const QString &customTitle = QString());
     int bookmarkFolders(const QList<QUrl> &urls);   // returns how many were added
 
 public slots:

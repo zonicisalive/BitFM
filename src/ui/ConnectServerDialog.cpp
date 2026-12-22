@@ -110,6 +110,7 @@ void ConnectServerDialog::setupUi() {
     cardLayout->addLayout(form);
 
     m_statusLabel = new QLabel(card);
+    m_statusLabel->setTextFormat(Qt::RichText);
     m_statusLabel->setStyleSheet(ThemeManager::css(QString("color: %1; font-size: 11px; background: transparent;").arg(ThemeManager::TEXT_MUTED)));
     cardLayout->addWidget(m_statusLabel);
 
@@ -150,7 +151,7 @@ void ConnectServerDialog::onConnectClicked() {
     }
 
     m_connectBtn->setEnabled(false);
-    m_statusLabel->setText(tr("Connecting to %1...").arg(host));
+    m_statusLabel->setText(tr("Connecting to %1...").arg(host.toHtmlEscaped()));
     QApplication::processEvents();
 
     QString proto = m_protocolCombo->currentText().section(' ', 0, 0);
@@ -164,7 +165,7 @@ void ConnectServerDialog::onConnectClicked() {
         emit serverConnected(outMountPath);
         accept();
     } else {
-        m_statusLabel->setText(QString("<font color='%1'>%2</font>").arg(ThemeManager::DANGER, err));
+        m_statusLabel->setText(QString("<font color='%1'>%2</font>").arg(ThemeManager::DANGER, err.toHtmlEscaped()));
         m_connectBtn->setEnabled(true);
     }
 }

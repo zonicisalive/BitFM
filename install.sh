@@ -96,38 +96,38 @@ install_dependencies() {
             echo -e "${BLUE}==>${NC} Installing dependencies with pacman..."
             sudo pacman -S --needed --noconfirm \
                 cmake extra-cmake-modules gcc make \
-                qt6-base qt6-svg qt6-wayland xdg-desktop-portal
+                qt6-base qt6-svg qt6-wayland xdg-desktop-portal bubblewrap
             ;;
         dnf)
             echo -e "${BLUE}==>${NC} Installing dependencies with dnf..."
             sudo dnf install -y \
                 cmake gcc-c++ make \
-                qt6-qtbase-devel qt6-qtsvg-devel qt6-qtwayland-devel xdg-desktop-portal
+                qt6-qtbase-devel qt6-qtsvg-devel qt6-qtwayland-devel xdg-desktop-portal bubblewrap
             ;;
         apt)
             echo -e "${BLUE}==>${NC} Installing dependencies with apt..."
             sudo apt-get update
             sudo apt-get install -y \
                 cmake build-essential \
-                qt6-base-dev libqt6svg6-dev qt6-wayland-dev xdg-desktop-portal
+                qt6-base-dev libqt6svg6-dev qt6-wayland-dev xdg-desktop-portal bubblewrap
             ;;
         zypper)
             echo -e "${BLUE}==>${NC} Installing dependencies with zypper..."
             sudo zypper install -y \
                 cmake gcc-c++ make \
-                qt6-base-devel qt6-svg-devel qt6-wayland-devel xdg-desktop-portal
+                qt6-base-devel qt6-svg-devel qt6-wayland-devel xdg-desktop-portal bubblewrap
             ;;
         apk)
             echo -e "${BLUE}==>${NC} Installing dependencies with apk..."
             sudo apk add \
                 cmake g++ make \
-                qt6-qtbase-dev qt6-qtsvg-dev qt6-qtwayland-dev xdg-desktop-portal
+                qt6-qtbase-dev qt6-qtsvg-dev qt6-qtwayland-dev xdg-desktop-portal bubblewrap
             ;;
         xbps)
             echo -e "${BLUE}==>${NC} Installing dependencies with xbps..."
             sudo xbps-install -Sy \
                 cmake gcc make \
-                qt6-base-devel qt6-svg-devel qt6-wayland-devel xdg-desktop-portal
+                qt6-base-devel qt6-svg-devel qt6-wayland-devel xdg-desktop-portal bubblewrap
             ;;
         *)
             echo -e "${YELLOW}==> Warning: Could not detect supported package manager. Please ensure Qt6 development libraries and CMake are installed.${NC}"

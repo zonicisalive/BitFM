@@ -167,6 +167,9 @@ void MainWindow::setupUi() {
     m_contentSplitter->setSizes({ 800, 0 });
     m_contentSplitter->setStretchFactor(0, 1);
     m_contentSplitter->setStretchFactor(1, 0);
+    connect(m_contentSplitter, &QSplitter::splitterMoved, this, [this]() {
+        if (m_terminalDrawer->isVisible()) AppSettings::instance().setDrawerHeight(m_contentSplitter->sizes().value(1));
+    });
 
     m_mainSplitter->addWidget(m_contentSplitter);
 
@@ -336,6 +339,12 @@ void MainWindow::setupUi() {
 
     connect(m_primaryPane, &PaneWidget::paneActivated, this, &MainWindow::onPaneActivated);
     connect(m_secondaryPane, &PaneWidget::paneActivated, this, &MainWindow::onPaneActivated);
+
+    // A click on a file focuses the view inside the pane, and the shortcuts must act where that is.
+    connect(qApp, &QApplication::focusChanged, this, [this](QWidget *, QWidget *now) {
+        for (PaneWidget *pane : { m_primaryPane, m_secondaryPane })
+            if (now && pane != m_activePane && pane->isAncestorOf(now)) { onPaneActivated(pane); return; }
+    });
 
     connect(m_primaryPane, &PaneWidget::currentPathChanged, this, [this](const QString &path) {
         if (m_activePane == m_primaryPane) onActivePanePathChanged(path);
@@ -775,6 +784,7 @@ void MainWindow::onPaneActivated(PaneWidget *pane) {
 }
 
 void MainWindow::onActivePanePathChanged(const QString &path) {
+    if (DirectoryViewTab *tab = m_activePane->currentTab()) tab->takeOverSettings();
     m_sidebar->highlightPath(path);
     m_terminalDrawer->setDirectory(path);
 
@@ -1051,7 +1061,10 @@ void MainWindow::showItemProperties(const QStringList &uris) {
 
 void MainWindow::addCurrentPathToBookmarks() {
     QString current = activePane()->currentPath();
-    m_sidebar->addBookmark(current);
+    if (!m_sidebar->addBookmark(current)) {
+        statusBar()->showMessage(tr("Only folders that are not in Favorites yet can be added"), 2500);
+        return;
+    }
     statusBar()->showMessage(tr("Added '%1' to Favorites").arg(QFileInfo(current).fileName()), 2500);
 }
 

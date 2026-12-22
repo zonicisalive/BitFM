@@ -626,9 +626,10 @@ void FilePickerDialog::onActionAccept() {
         QMessageBox::warning(this, tr("Permission Denied"), tr("You do not have permission to write to: %1").arg(target.exists() ? path : folder.filePath()));
         return;
     }
-    if (target.exists()) {
+    if (target.exists() || target.isSymLink()) {        // a link to nothing yet still says where the file goes
+        const QString leads = target.isSymLink() ? "\n" + tr("It is a link to: %1").arg(target.symLinkTarget()) : QString();
         const auto res = QMessageBox::question(this, tr("Confirm Overwrite"),
-            tr("A file named \"%1\" already exists in this folder.\nDo you want to replace it?").arg(target.fileName()),
+            tr("A file named \"%1\" already exists in this folder.\nDo you want to replace it?").arg(target.fileName()) + leads,
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
         if (res != QMessageBox::Yes) return;
     }

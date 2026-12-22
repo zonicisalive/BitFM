@@ -82,7 +82,8 @@ AppSettings::FolderView AppSettings::folderView(const QString &path) const {
 
 void AppSettings::rememberFolderView(const QString &path, const FolderView &view) {
     if (path.isEmpty() || !path.startsWith('/') || !view.isValid()) return;
-    folderView(path);   // makes sure the map is loaded before it is written to
+    m_folderViewsLoaded = false;
+    folderView(path);   // reads it again: another window may have added to it
     const QString packed = QString("%1,%2,%3").arg(view.mode).arg(view.sortColumn).arg(static_cast<int>(view.sortOrder));
     if (m_folderViews.value(path).toString() == packed) return;
     if (m_folderViews.size() > 400) m_folderViews.clear();   // ponytail: plain cap, an LRU buys nothing here

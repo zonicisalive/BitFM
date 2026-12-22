@@ -13,6 +13,7 @@
 #include <QStyle>
 #include <QStorageInfo>
 #include <cerrno>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <cstring>
 
@@ -133,11 +134,13 @@ void FileOperations::deletePermanently(const QStringList &filePaths, QWidget *wi
 }
 
 void FileOperations::emptyTrash(QWidget *window, JobDone done) {
+    const auto kinds = QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System;
+    const QDir files(trashPath() + "/files"), info(trashPath() + "/info");
     QStringList all;
-    for (const char *part : { "/files", "/info" }) {
-        const QDir dir(trashPath() + part);
-        for (const QString &name : dir.entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System)) all << dir.filePath(name);
-    }
+    for (const QString &name : files.entryList(kinds)) all << files.filePath(name);
+    // Deleting an item takes its .trashinfo along; only those left without one are listed themselves.
+    for (const QString &name : info.entryList(kinds))
+        if (!name.endsWith(".trashinfo") || !entryExists(QFileInfo(files.filePath(name.chopped(10))))) all << info.filePath(name);
     if (all.isEmpty()) {
         QMessageBox::information(window, tr("Trash Empty"), tr("The Trash is already empty."));
         return;
@@ -177,7 +180,14 @@ QString FileOperations::getDetailedErrorMessage(const QString &filePath, const Q
     return tr("Failed to %1 '%2' (Error: %3).").arg(action, info.fileName(), QString::fromLocal8Bit(strerror(errno)));
 }
 
+static bool isValidName(const QString &name, QString *error) {
+    if (!name.isEmpty() && !name.contains('/') && name != "." && name != "..") return true;
+    if (error) *error = FileOperations::tr("'%1' is not a valid name.").arg(name);
+    return false;
+}
+
 bool FileOperations::createNewFolder(const QString &parentDir, const QString &folderName, QString *errorMessage) {
+    if (!isValidName(folderName, errorMessage)) return false;
     QDir dir(parentDir);
     if (dir.exists(folderName)) {
         if (errorMessage) *errorMessage = tr("A folder named '%1' already exists.").arg(folderName);
@@ -192,16 +202,17 @@ bool FileOperations::createNewFolder(const QString &parentDir, const QString &fo
 }
 
 bool FileOperations::createNewFile(const QString &parentDir, const QString &fileName, QString *errorMessage) {
+    if (!isValidName(fileName, errorMessage)) return false;
     QDir dir(parentDir);
     QString targetPath = dir.absoluteFilePath(fileName);
 
-    if (QFile::exists(targetPath)) {
+    if (entryExists(QFileInfo(targetPath))) {
         if (errorMessage) *errorMessage = tr("A file named '%1' already exists.").arg(fileName);
         return false;
     }
 
     QFile file(targetPath);
-    if (!file.open(QIODevice::WriteOnly)) {
+    if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
         if (errorMessage) *errorMessage = getDetailedErrorMessage(targetPath, "create file");
         return false;
     }
@@ -216,7 +227,7 @@ QStringList FileOperations::createSymlinks(const QStringList &targetPaths, const
     for (const QString &target : targetPaths) {
         const QFileInfo info(target);
         QString linkPath = dir.filePath(info.fileName());
-        for (int n = 2; QFileInfo::exists(linkPath); ++n)          // never clobber an existing entry
+        for (int n = 2; entryExists(QFileInfo(linkPath)); ++n)          // never clobber an existing entry
             linkPath = dir.filePath(tr("%1 (link %2)").arg(info.fileName()).arg(n));
         if (QFile::link(info.absoluteFilePath(), linkPath)) made << linkPath;
         else failed << info.fileName();
@@ -227,15 +238,20 @@ QStringList FileOperations::createSymlinks(const QStringList &targetPaths, const
     return made;
 }
 
+// FAT and other file systems that ignore case find "photo.jpg" when asked for "Photo.jpg".
+bool FileOperations::isSameEntry(const QString &path, const QString &other) {
+    struct stat a, b;
+    return QFileInfo(path).fileName().compare(QFileInfo(other).fileName(), Qt::CaseInsensitive) == 0
+        && ::lstat(QFile::encodeName(path).constData(), &a) == 0 && ::lstat(QFile::encodeName(other).constData(), &b) == 0
+        && a.st_ino == b.st_ino && a.st_dev == b.st_dev && a.st_nlink == 1;      // not two hard links
+}
+
 bool FileOperations::renameFile(const QString &oldPath, const QString &newName, QString *errorMessage, bool recordUndo) {
-    if (newName.isEmpty() || newName.contains('/') || newName == "." || newName == "..") {
-        if (errorMessage) *errorMessage = tr("'%1' is not a valid name.").arg(newName);
-        return false;
-    }
+    if (!isValidName(newName, errorMessage)) return false;
     QFileInfo info(oldPath);
     QString targetPath = info.dir().absoluteFilePath(newName);
 
-    if (QFile::exists(targetPath) && oldPath != targetPath) {
+    if (entryExists(QFileInfo(targetPath)) && oldPath != targetPath && !isSameEntry(oldPath, targetPath)) {
         if (errorMessage) *errorMessage = tr("An item named '%1' already exists.").arg(newName);
         return false;
     }
@@ -286,7 +302,6 @@ void FileOperations::relaunchAsRoot(const QString &targetPath) {
     QString display = env.value("DISPLAY");
     QString xauth = env.value("XAUTHORITY");
     QString xdgRuntime = env.value("XDG_RUNTIME_DIR");
-    QString xdgDataDirs = env.value("XDG_DATA_DIRS", "/usr/local/share:/usr/share");
     QString currentUser = UserEnvironment::realUserName();
 
     // Pass everything as argv: no shell, so paths with quotes/$ cannot break or inject.
@@ -296,7 +311,7 @@ void FileOperations::relaunchAsRoot(const QString &targetPath) {
     } else {
         args << "DISPLAY=" + display << "XAUTHORITY=" + xauth;
     }
-    args << "XDG_DATA_DIRS=" + xdgDataDirs << "SUDO_USER=" + currentUser << appPath << "--" << target;
+    args << "XDG_DATA_DIRS=/usr/local/share:/usr/share" << "SUDO_USER=" + currentUser << appPath << "--" << target;
 
     if (!QProcess::startDetached("pkexec", args)) {
         QStringList terms = { "foot", "kitty", "ptyxis", "alacritty", "gnome-terminal", "konsole", "xterm" };

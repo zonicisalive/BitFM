@@ -66,6 +66,7 @@ void UnlockDeviceDialog::setupUi() {
               .arg(name.toHtmlEscaped(), m_deviceNode.toHtmlEscaped());
 
     QLabel *descLabel = new QLabel(descText, card);
+    descLabel->setTextFormat(Qt::RichText);
     descLabel->setWordWrap(true);
     descLabel->setStyleSheet(ThemeManager::css(QString("font-size: 12px; color: %1; background: transparent; line-height: 1.4;").arg(ThemeManager::TEXT_SECONDARY)));
     cardLayout->addWidget(descLabel);

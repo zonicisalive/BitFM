@@ -3,6 +3,9 @@
 #include <QTemporaryFile>
 #include "UnlockDeviceDialog.h"
 #include "UserEnvironment.h"
+#include <QEventLoop>
+#include <QGuiApplication>
+#include <QTimer>
 #include <QProcess>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -123,6 +126,17 @@ void DeviceManager::refresh() {
                     dev.isAndroid = true;
                     dev.isRemovable = true;
                     newDevices.append(dev);
+                } else if (name.startsWith("afc:host=")) {
+                    dev.name = tr("iPhone or iPad");
+                    dev.iconName = "smartphone";
+                    dev.isAndroid = true;
+                    dev.isRemovable = true;
+                    newDevices.append(dev);
+                } else if (name.startsWith("dav") || name.startsWith("ftp")) {
+                    dev.name = QString("%1: %2").arg(name.startsWith("dav") ? "WebDAV" : "FTP", name.section("host=", 1).section(',', 0, 0));
+                    dev.iconName = "network-server";
+                    dev.isNetwork = true;
+                    newNetwork.append(dev);
                 }
             }
         }
@@ -184,7 +198,7 @@ void DeviceManager::refresh() {
 
         // 2. Scan block devices using lsblk
         QProcess lsblkProc;
-        lsblkProc.start("lsblk", { "-J", "-o", "NAME,SIZE,TYPE,MOUNTPOINT,LABEL,RM,MODEL,FSTYPE,PARTTYPE,PARTLABEL" });
+        lsblkProc.start("lsblk", { "-J", "-o", "NAME,SIZE,TYPE,MOUNTPOINT,LABEL,RM,MODEL,FSTYPE,PARTTYPE,PARTLABEL,HOTPLUG,TRAN" });
         if (lsblkProc.waitForFinished(1500) && lsblkProc.exitCode() == 0) {
             QJsonDocument doc = QJsonDocument::fromJson(lsblkProc.readAllStandardOutput());
             QJsonObject root = doc.object();
@@ -199,7 +213,8 @@ void DeviceManager::refresh() {
                 if (model.isEmpty()) model = parentModel;
                 QString label = obj["label"].toString();
                 QString mountpoint = obj["mountpoint"].toString();
-                bool isRemovable = obj["rm"].toBool();
+                // Many USB disks say they are not removable, though they can be pulled out like any stick.
+                const bool isRemovable = mountpoint != "/" && (obj["rm"].toBool() || obj["hotplug"].toBool() || obj["tran"].toString() == "usb");
                 QString size = obj["size"].toString();
                 QString fstype = obj["fstype"].toString().toLower();
                 QString partType = obj["parttype"].toString().toLower();
@@ -295,6 +310,26 @@ bool DeviceManager::phoneSupportInstalled() {
     return false;
 }
 
+// Waits without freezing: the window goes on drawing, but takes no clicks until the tool is done.
+static bool runTool(const QString &program, const QStringList &args, int msecs, QByteArray *output, QByteArray *error) {
+    QProcess proc;
+    QEventLoop loop;
+    QObject::connect(&proc, &QProcess::finished, &loop, &QEventLoop::quit);
+    QObject::connect(&proc, &QProcess::errorOccurred, &loop, &QEventLoop::quit);
+    QTimer::singleShot(msecs, &loop, &QEventLoop::quit);
+    QGuiApplication::setOverrideCursor(Qt::WaitCursor);
+    proc.start(program, args);
+    if (proc.state() != QProcess::NotRunning) loop.exec(QEventLoop::ExcludeUserInputEvents);
+    QGuiApplication::restoreOverrideCursor();
+    if (proc.state() != QProcess::NotRunning) {
+        if (error) *error = DeviceManager::tr("It is taking too long. It may still be busy, so do not unplug it yet.").toUtf8();
+        return false;
+    }
+    if (output) *output = proc.readAllStandardOutput();
+    if (error) *error = proc.readAllStandardError();
+    return proc.error() == QProcess::UnknownError && proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0;
+}
+
 bool DeviceManager::mountDevice(const QString &deviceNode, QString *outMountPath, QString *error, QWidget *parentWidget) {
     if (deviceNode.isEmpty()) return false;
 
@@ -323,32 +358,33 @@ bool DeviceManager::mountDevice(const QString &deviceNode, QString *outMountPath
     }
 
     // 1. First attempt: standard udisksctl mount (non-interactive)
-    QProcess proc;
-    proc.start("udisksctl", { "mount", "-b", deviceNode, "--no-user-interaction" });
-    if (proc.waitForFinished(3000) && proc.exitCode() == 0) {
-        QString out = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
+    QByteArray mountOutput, mountError;
+    if (runTool("udisksctl", { "mount", "-b", deviceNode, "--no-user-interaction" }, 30000, &mountOutput, &mountError)) {
+        QString out = QString::fromUtf8(mountOutput).trimmed();
         if (out.contains(" at ")) {
-            QString path = out.section(" at ", 1, 1).trimmed();
-            if (path.endsWith('.')) path.chop(1);
+            QString path = out.section(" at ", 1).trimmed();        // the label may hold " at " too
+            if (path.endsWith('.') && !QFileInfo::exists(path)) path.chop(1);
             if (outMountPath) *outMountPath = path;
         }
         refresh();
         return true;
     }
 
-    QString err = QString::fromUtf8(proc.readAllStandardError()).trimmed();
+    const QString err = QString::fromUtf8(mountError).trimmed();
+    // The message can hold the drive's label, which must not be able to ask for the password.
+    const QString said = QString(err).remove(QRegularExpression("(/run)?/media/.*?(?=: |' |`|$)"));
 
     // 2. Check if device is encrypted (LUKS / BitLocker) or requires privileges
-    bool isEncrypted = err.contains("encrypted", Qt::CaseInsensitive)
-                    || err.contains("unlock", Qt::CaseInsensitive)
-                    || err.contains("crypto", Qt::CaseInsensitive)
-                    || err.contains("locked", Qt::CaseInsensitive);
+    bool isEncrypted = said.contains("encrypted", Qt::CaseInsensitive)
+                    || said.contains("unlock", Qt::CaseInsensitive)
+                    || said.contains("crypto", Qt::CaseInsensitive)
+                    || said.contains("locked", Qt::CaseInsensitive);
 
     bool needsAuth = isEncrypted
-                  || err.contains("NotAuthorized", Qt::CaseInsensitive)
-                  || err.contains("not authorized", Qt::CaseInsensitive)
-                  || err.contains("permission", Qt::CaseInsensitive)
-                  || err.contains("polkit", Qt::CaseInsensitive);
+                  || said.contains("NotAuthorized", Qt::CaseInsensitive)
+                  || said.contains("not authorized", Qt::CaseInsensitive)
+                  || said.contains("permission", Qt::CaseInsensitive)
+                  || said.contains("polkit", Qt::CaseInsensitive);
     if (!needsAuth) {
         if (error) *error = err.isEmpty() ? tr("Failed to mount %1.").arg(deviceNode) : err;
         return false;
@@ -423,8 +459,8 @@ bool DeviceManager::mountDevice(const QString &deviceNode, QString *outMountPath
             if (mountProc.waitForFinished(5000) && mountProc.exitCode() == 0) {
                 QString out = QString::fromUtf8(mountProc.readAllStandardOutput()).trimmed();
                 if (out.contains(" at ")) {
-                    QString path = out.section(" at ", 1, 1).trimmed();
-                    if (path.endsWith('.')) path.chop(1);
+                    QString path = out.section(" at ", 1).trimmed();        // the label may hold " at " too
+                    if (path.endsWith('.') && !QFileInfo::exists(path)) path.chop(1);
                     if (outMountPath) *outMountPath = path;
                 }
                 refresh();
@@ -478,30 +514,37 @@ bool DeviceManager::mountDevice(const QString &deviceNode, QString *outMountPath
 bool DeviceManager::unmountDevice(const QString &mountPath, QString *error) {
     if (mountPath.isEmpty()) return false;
 
-    QProcess proc;
-    if (mountPath.contains("/gvfs/")) {
-        proc.start("gio", { "mount", "-u", mountPath });
-    } else {
+    // What was copied to a slow stick is written out first, which can take minutes.
+    constexpr int kPatience = 300000;
+    QByteArray err;
+    bool ok = false;
+    if (!mountPath.contains("/gvfs/")) {
         QString node;
         for (const StorageDevice &d : m_devices) {
             if (d.mountPath == mountPath || d.deviceNode == mountPath) { node = d.deviceNode; break; }
         }
         if (node.isEmpty()) node = mountPath.startsWith("/dev/") ? mountPath : QStorageInfo(mountPath).device();
-        proc.start("udisksctl", { "unmount", "-b", node, "--no-user-interaction" });
+        ok = runTool("udisksctl", { "unmount", "-b", node, "--no-user-interaction" }, kPatience, nullptr, &err);
     }
-
-    if (!proc.waitForFinished(4000) || proc.exitCode() != 0) {
-        // Fallback to gio mount -u
-        proc.start("gio", { "mount", "-u", mountPath });
-        if (!proc.waitForFinished(3000) || proc.exitCode() != 0) {
-            QString err = QString::fromUtf8(proc.readAllStandardError()).trimmed();
-            if (error) *error = err.isEmpty() ? tr("Failed to unmount device") : err;
-            return false;
-        }
+    if (!ok && err.isEmpty()) ok = runTool("gio", { "mount", "-u", mountPath }, kPatience, nullptr, &err);
+    if (!ok) {
+        const QString why = QString::fromUtf8(err).trimmed();
+        if (error) *error = why.isEmpty() ? tr("Failed to unmount device") : why;
+        return false;
     }
 
     refresh();
     return true;
+}
+
+QUrl DeviceManager::serverUri(const QString &scheme, const QString &host, int port, const QString &user, const QString &path) {
+    QUrl url;
+    url.setScheme(scheme);
+    url.setHost(host);
+    url.setPort(port);
+    if (!user.isEmpty()) url.setUserName(user, QUrl::DecodedMode);
+    url.setPath(path.startsWith('/') ? path : "/" + path, QUrl::DecodedMode);
+    return url;
 }
 
 bool DeviceManager::connectRemoteServer(const QString &protocol, const QString &host, int port,
@@ -519,15 +562,14 @@ bool DeviceManager::connectRemoteServer(const QString &protocol, const QString &
     else if (scheme == "smb" || scheme == "windows share") scheme = "smb";
     else if (scheme == "webdav") scheme = "dav";
 
-    QString uri;
-    if (!user.isEmpty()) {
-        uri = QString("%1://%2@%3:%4%5").arg(scheme, user, host).arg(port).arg(path.startsWith('/') ? path : ("/" + path));
-    } else {
-        uri = QString("%1://%3:%4%5").arg(scheme, host).arg(port).arg(path.startsWith('/') ? path : ("/" + path));
+    const QUrl uri = serverUri(scheme, host, port, user, path);
+    if (!uri.isValid()) {
+        if (error) *error = tr("'%1' is not a valid server address.").arg(host);
+        return false;
     }
 
     QProcess proc;
-    proc.start("gio", { "mount", uri });
+    proc.start("gio", { "mount", uri.toString(QUrl::FullyEncoded) });
     if (!password.isEmpty()) {
         // gio prompts in sequence (anonymous? / user / domain / password); answer every one it may ask
         QByteArray answers;
@@ -551,7 +593,7 @@ bool DeviceManager::connectRemoteServer(const QString &protocol, const QString &
     if (outMountPath) {
         QString gvfsRoot = QString("/run/user/%1/gvfs").arg(getuid());
         for (const QString &entry : QDir(gvfsRoot).entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-            if (entry.contains("host=" + host, Qt::CaseInsensitive)) {
+            if (entry.contains("host=" + host, Qt::CaseInsensitive) || entry.contains("server=" + host, Qt::CaseInsensitive)) {
                 *outMountPath = gvfsRoot + "/" + entry;
                 break;
             }

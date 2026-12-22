@@ -7,6 +7,7 @@
 #include <QMimeDatabase>
 #include <QTimer>
 #include <QFile>
+#include <functional>
 #include <memory>
 #include <atomic>
 #include <QMutex>
@@ -55,6 +56,9 @@ public:
     QVariant headerData(int section, Qt::Orientation orientation, int role = Qt::DisplayRole) const override;
     Qt::ItemFlags flags(const QModelIndex &index) const override;
     void sort(int column, Qt::SortOrder order = Qt::AscendingOrder) override;
+    int sortColumn() const { return m_sortColumn; }
+    Qt::SortOrder sortOrder() const { return m_sortOrder; }
+    void setFollowsSettings(bool on) { m_followsSettings = on; }     // sorted as the settings say
 
     // Drag and Drop (Wayland wl_data_device & X11)
     QStringList mimeTypes() const override;
@@ -144,6 +148,14 @@ private:
     bool m_folderSizes = false;
     std::atomic<uint> m_measureId { 0 };
     bool m_reloadsPaused = false, m_reloadPending = false;
+    bool m_followsSettings = true;
+    std::function<void()> m_heldResults;       // of a search, while a name is being typed
+    int m_inotify = -1;
+    QHash<QString, int> m_writeWatches;
+    QHash<QString, bool> m_written;            // path, and whether its writer is done
+    QTimer m_writtenTimer;
+    void readWrites();
+    void showWrites();
     int m_sortColumn = ColName;
     Qt::SortOrder m_sortOrder = Qt::AscendingOrder;
 

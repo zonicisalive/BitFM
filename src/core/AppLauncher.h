@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QCoreApplication>
 #include <QString>
 #include <QStringList>
 #include <QList>
@@ -24,6 +25,7 @@ struct DesktopApp {
 };
 
 class AppLauncher {
+    Q_DECLARE_TR_FUNCTIONS(AppLauncher)
 public:
     static AppLauncher& instance();
 
@@ -40,9 +42,10 @@ public:
     bool launchCommand(const QString &command, const QStringList &filePaths);
     bool setDefaultApp(const QString &desktopFile, const QString &mimeType);
 
+    void loadApps();        // reads the installed applications again
+
 private:
     AppLauncher() = default;
-    void loadApps();
 
     QList<DesktopApp> m_cachedApps;
     bool m_loaded = false;

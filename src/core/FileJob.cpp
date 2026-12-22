@@ -1,4 +1,5 @@
 #include "FileJob.h"
+#include "Sandbox.h"
 #include "Archive.h"
 #include "AppSettings.h"
 #include "ConflictResolutionDialog.h"
@@ -31,7 +32,29 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static QByteArray enc(const QString &path) { return QFile::encodeName(path); }
+// Old disks and archives hold names that are not UTF-8. Qt leaves those out of every listing, and a
+// move that does not see a file deletes it with its folder. So such a name is carried as text with
+// each odd byte as a lone surrogate, which no real name contains, and turned back on the way out.
+static bool isOddByte(const QString &s, qsizetype i) {
+    return s[i].unicode() >= 0xDC80 && s[i].unicode() <= 0xDCFF && (i == 0 || !s[i - 1].isHighSurrogate());
+}
+static QByteArray enc(const QString &path) {
+    QByteArray out;
+    qsizetype from = 0;
+    for (qsizetype i = 0; i < path.size(); ++i) {
+        if (!isOddByte(path, i)) continue;
+        out += QFile::encodeName(path.mid(from, i - from)) + char(path[i].unicode() & 0xFF);
+        from = i + 1;
+    }
+    return from ? out + QFile::encodeName(path.mid(from)) : QFile::encodeName(path);
+}
+static QString dec(const QByteArray &name) {
+    const QString plain = QFile::decodeName(name);
+    if (QFile::encodeName(plain) == name) return plain;
+    QString out;
+    for (const char c : name) out += uchar(c) < 0x80 ? QChar(uchar(c)) : QChar(0xDC00 + uchar(c));
+    return out;
+}
 static QString osError(int err) { return QString::fromLocal8Bit(strerror(err)); }
 static QString nameOf(const QString &path) { return QFileInfo(path).fileName(); }
 
@@ -45,7 +68,13 @@ static bool isSameOrInside(const QString &outer, const QString &path) {
 }
 
 static QStringList namesIn(const QString &dir) {
-    return QDir(dir).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System, QDir::NoSort);
+    QStringList names;
+    DIR *d = ::opendir(enc(dir).constData());
+    if (!d) return names;
+    while (const dirent *e = ::readdir(d))
+        if (strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0) names << dec(e->d_name);
+    ::closedir(d);
+    return names;
 }
 
 static QString hiddenSibling(const QString &path, const char *word) {
@@ -112,10 +141,22 @@ static QString titleFor(TransferJob::Kind kind, int n) {
     }
 }
 
+// An unfolded folder is selected together with what is in it, and brings that along anyway.
+static QStringList outermost(const QStringList &paths) {
+    const QSet<QString> all(paths.cbegin(), paths.cend());
+    QStringList out;
+    for (const QString &path : paths) {
+        bool inside = false;
+        for (qsizetype i = path.lastIndexOf('/'); i > 0 && !inside; i = path.lastIndexOf('/', i - 1)) inside = all.contains(path.left(i));
+        if (!inside) out << path;
+    }
+    return out;
+}
+
 TransferJob::TransferJob(Kind kind, const QStringList &sources, const QString &destinationDir)
     : FileJob(titleFor(kind, sources.size())), m_kind(kind), m_destDir(destinationDir)
 {
-    for (const QString &s : sources) m_items.append({ QDir::cleanPath(s), QString() });
+    for (const QString &s : outermost(sources)) m_items.append({ QDir::cleanPath(s), QString() });
     m_verify = AppSettings::instance().option("transfers/verify", false);
     // Moves inside one filesystem are renames and take no time, so they need not queue.
     m_heavy = kind == Copy;
@@ -252,7 +293,8 @@ void TransferJob::run() {
 
 void TransferJob::placeItem(const QString &source, QString target) {
     const QFileInfo src(source);
-    const bool isDir = src.isDir() && !src.isSymLink();
+    struct stat st;
+    const bool isDir = statOf(source, &st) && S_ISDIR(st.st_mode);
     const bool move = m_kind == Move;
     const QString destDir = target.isEmpty() ? m_destDir : QFileInfo(target).absolutePath();
     if (target.isEmpty()) target = QDir(destDir).absoluteFilePath(src.fileName());
@@ -610,6 +652,12 @@ void TransferJob::trashItem(const QString &path) {
 }
 
 void TransferJob::restoreItem(const QString &path) {
+    // Only what was trashed has a record. Something inside it may share its name with another item's.
+    if (QFileInfo(path).absolutePath() != QDir::cleanPath(UserEnvironment::userTrashPath() + "/files")) {
+        m_failed++;
+        m_result.error = tr("'%1' is inside a folder in the Trash. Restore that folder instead.").arg(nameOf(path));
+        return;
+    }
     const QString infoFile = UserEnvironment::userTrashPath() + "/info/" + nameOf(path) + ".trashinfo";
     QString original;
     if (QFile f(infoFile); f.open(QIODevice::ReadOnly)) {
@@ -652,29 +700,42 @@ ArchiveJob* ArchiveJob::extractEntries(const QString &archive, const QString &pa
     ArchiveJob *job = extract({ archive }, destinationDir, false);
     job->m_password = password;
     job->m_rawNames = rawNames;
-    job->m_innerPaths = innerPaths;
+    job->m_innerPaths = outermost(innerPaths);
     return job;
 }
 
 ArchiveJob* ArchiveJob::compress(const QStringList &sources, const QString &archive, const QString &password) {
     auto *job = new ArchiveJob(tr("Compressing to %1").arg(nameOf(archive)));
     job->m_compress = true;
-    job->m_sources = sources;
+    job->m_sources = outermost(sources);
     job->m_archive = archive;
     job->m_password = password;
     job->m_destDir = QFileInfo(archive).absolutePath();
     return job;
 }
 
+// The tool may be running inside a sandbox, which does not pass signals on.
+static void signalTree(qint64 pid, int signal) {
+    ::kill(pid, signal);
+    QFile children(QString("/proc/%1/task/%1/children").arg(pid));
+    if (!children.open(QIODevice::ReadOnly)) return;
+    for (const QByteArray &child : children.readAll().split(' ')) if (child.toLongLong() > 1) signalTree(child.toLongLong(), signal);
+}
+
 int ArchiveJob::runTool(const QString &program, const QStringList &args, const QString &workDir, const QString &password,
                         QString *output, const QString &stdoutFile) {
-    bool stopped = false;
-    return Archive::run(program, args, workDir, password, output, [&](const QString &chunk, qint64 pid) {
+    // A small archive can unpack to more than any disk holds, and the temporary folder is often memory.
+    const QStorageInfo room(m_compress ? QFileInfo(m_archive).absolutePath() : m_destDir);
+    const qint64 reserve = m_compress ? 0 : room.fileSystemType() == "tmpfs" ? room.bytesAvailable() / 2
+                                          : qMin<qint64>(256 << 20, room.bytesTotal() / 20);
+    bool stopped = false, full = false;
+    const int rc = Archive::run(program, args, workDir, password, output, [&](const QString &chunk, qint64 pid) {
         if (isPaused() != stopped) {
             stopped = !stopped;
-            ::kill(pid, stopped ? SIGSTOP : SIGCONT);
+            signalTree(pid, stopped ? SIGSTOP : SIGCONT);
         }
         if (isCanceled()) return false;
+        if (reserve > 0 && QStorageInfo(m_destDir).bytesAvailable() < reserve) { full = true; return false; }
         static const QRegularExpression percent("(\\d{1,3})%");
         QMutexLocker lock(&m_mutex);
         for (auto it = percent.globalMatch(chunk); it.hasNext(); ) m_progress.percent = qMin(100, it.next().captured(1).toInt());
@@ -682,6 +743,8 @@ int ArchiveJob::runTool(const QString &program, const QStringList &args, const Q
         if (m_progress.percent < 0 && !last.isEmpty()) m_progress.item = last.section(QRegularExpression("^\\s*(adding|updating): "), -1);
         return true;
     }, stdoutFile);
+    if (full && output) *output = tr("There is not enough free space to unpack it.");
+    return rc;
 }
 
 void ArchiveJob::run() {
@@ -718,6 +781,14 @@ void ArchiveJob::extractOne(const QString &archive) {
     }
 
     QString password = m_password, output;
+    const QString real = QFileInfo(archive).canonicalFilePath();     // where a link leads
+    // The archive's folder, since it can come in several parts, and nothing to write to but the staging one.
+    auto unpack = [&](const QString &program, const QStringList &args, const QString &secret, const QString &stdoutFile = {}) {
+        QStringList readable { QFileInfo(real).absolutePath() };
+        if (!listFile.fileName().isEmpty()) readable << listFile.fileName();
+        const auto [tool, argv] = Sandbox::wrap(program, args, readable, { stage });
+        return runTool(tool, argv, {}, secret, &output, stdoutFile);
+    };
     bool unpacked = false;
     while (!unpacked && checkpoint()) {
         output.clear();
@@ -729,26 +800,26 @@ void ArchiveJob::extractOne(const QString &archive) {
         int rc = -1;
         static const QHash<QString, const char*> single { { "gz", "gzip" }, { "xz", "xz" }, { "bz2", "bzip2" }, { "zst", "zstd" } };
         if (Archive::isTar(archive)) {
-            QStringList args { "-xvf", archive, "-C", stage, "--no-same-owner" };
+            QStringList args { "-xvf", real, "-C", stage, "--no-same-owner" };
             if (!m_rawNames.isEmpty()) args << "--no-recursion" << "--null" << "-T" << listFile.fileName();
-            rc = runTool("tar", args, {}, {}, &output);
+            rc = unpack("tar", args, QString());
         } else if (const char *tool = single.value(ext)) {        // one compressed file, not a tar
-            rc = runTool(tool, { "-dc", archive }, {}, {}, &output, stage + "/" + Archive::baseName(archive));
+            rc = unpack(tool, { "-dc", real }, QString(), stage + "/" + Archive::baseName(archive));
         } else if (has("7z")) {
-            QStringList args { "x", "-y", "-bsp1", "-sccUTF-8", "-scsUTF-8", "-spd", "-o" + stage, archive };
+            QStringList args { "x", "-y", "-bsp1", "-sccUTF-8", "-scsUTF-8", "-spd", "-o" + stage, real };
             if (!m_rawNames.isEmpty()) args << "-i@" + listFile.fileName();
-            rc = runTool("7z", args, {}, password, &output);
+            rc = unpack("7z", args, password);
             if (rc == 1) rc = 0;                                   // warnings only
         } else if (ext == "zip" && has("unzip")) {
-            rc = runTool("unzip", { "-n", archive, "-d", stage }, {}, {}, &output);
+            rc = unpack("unzip", { "-n", real, "-d", stage }, QString());
             if (output.contains("unable to get password") || output.contains("need PK compat")) {
                 fail(tr("It is protected by a password. Install 7zip (the 7z command) to open it."));
                 break;
             }
         } else if (ext == "rar" && has("unrar")) {
-            rc = runTool("unrar", { "x", "-o-", "-p-", archive, stage + "/" }, {}, {}, &output);
+            rc = unpack("unrar", { "x", "-o-", "-p-", real, stage + "/" }, QString());
         } else if (has("bsdtar")) {
-            rc = runTool("bsdtar", { "-xvf", archive, "-C", stage }, {}, {}, &output);
+            rc = unpack("bsdtar", { "-xvf", real, "-C", stage }, QString());
         } else {
             fail(tr("Install 7zip (the 7z command) to open this kind of archive."));
             break;
@@ -828,6 +899,24 @@ void ArchiveJob::compressAll() {
     }
     auto has = [](const char *tool) { return !QStandardPaths::findExecutable(QString::fromLatin1(tool)).isEmpty(); };
 
+    // A link is packed as a link: following it would put files from anywhere, a private key say, into
+    // an archive meant for someone else. And 7z waits forever on a pipe.
+    std::function<QString(const QString&)> special = [&](const QString &path) -> QString {
+        struct stat st;
+        if (isCanceled() || !statOf(path, &st)) return {};
+        if (S_ISDIR(st.st_mode)) {
+            for (const QString &inside : namesIn(path)) if (const QString found = special(path + "/" + inside); !found.isEmpty()) return found;
+            return {};
+        }
+        return S_ISREG(st.st_mode) || S_ISLNK(st.st_mode) ? QString() : path;
+    };
+    if (!Archive::isTar(m_archive))
+        for (const QString &s : std::as_const(m_sources))
+            if (const QString found = special(s); !found.isEmpty()) {
+                m_result.error = tr("Cannot create '%1'.\n%2").arg(name, tr("'%1' is a device, pipe or socket. Only .tar archives can hold those.").arg(nameOf(found)));
+                return;
+            }
+
     QString program, output;
     QStringList args;
     if (Archive::isTar(m_archive)) {
@@ -838,12 +927,12 @@ void ArchiveJob::compressAll() {
         args << "-f" << part << "--" << names;
     } else if (has("7z")) {
         program = "7z";
-        args << "a" << "-bsp1" << "-sccUTF-8" << "-spd" << (lower.endsWith(".zip") ? "-tzip" : "-t7z");
+        args << "a" << "-bsp1" << "-sccUTF-8" << "-spd" << "-snl" << (lower.endsWith(".zip") ? "-tzip" : "-t7z");
         if (!m_password.isEmpty()) args << "-p" << (lower.endsWith(".zip") ? "-mem=AES256" : "-mhe=on");   // 7z hides the file names too
         args << "--" << part << names;
     } else if (lower.endsWith(".zip") && m_password.isEmpty() && has("zip")) {
         program = "zip";
-        args << "-r" << part << names;
+        args << "-r" << "-y" << part << names;
     } else if (m_password.isEmpty() && has("bsdtar")) {
         program = "bsdtar";
         args << "-acf" << part << "--" << names;

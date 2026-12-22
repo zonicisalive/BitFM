@@ -35,6 +35,10 @@ public:
     bool canGoForward() const { return !m_forwardStack.isEmpty(); }
     bool canGoUp() const;
     bool isSearchActive() const { return m_searchActive; }
+    const QString& searchPattern() const { return m_lastSearchPattern; }
+    bool searchIsRegex() const { return m_lastSearchRegex; }
+    const SearchFilter& searchFilter() const { return m_lastSearchFilter; }
+    void takeOverSettings();                 // this is the tab in use now
 
 public slots:
     bool navigateTo(const QString &path, bool recordHistory = true);
@@ -73,6 +77,10 @@ private slots:
 
 private:
     void setupUi();
+    void setFollowsSettings(bool on);
+    void shareView();
+    static QPointer<DirectoryViewTab> s_current;
+    bool m_followsSettings = true;
     void updateNavigationButtons();
     void updateTrashBar();
     void askArchivePassword(const QString &archive);

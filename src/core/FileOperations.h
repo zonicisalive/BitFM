@@ -42,6 +42,7 @@ public:
     bool createNewFolder(const QString &parentDir, const QString &folderName, QString *errorMessage = nullptr);
     bool createNewFile(const QString &parentDir, const QString &fileName, QString *errorMessage = nullptr);
     // recordUndo=false for the internal steps of a multi-file rename, which records itself.
+    static bool isSameEntry(const QString &path, const QString &other);
     bool renameFile(const QString &oldPath, const QString &newName, QString *errorMessage = nullptr,
                     bool recordUndo = true);
     // Symbolic links to each target inside destinationDir; returns the links it made.

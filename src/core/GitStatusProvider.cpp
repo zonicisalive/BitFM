@@ -1,9 +1,51 @@
 #include "GitStatusProvider.h"
 #include <QProcess>
 #include <QFileInfo>
-#include <QDir>
+#include <QFile>
 #include <QRunnable>
 #include <QMetaObject>
+
+// git runs commands named in the repository's OWN config, so browsing a folder someone else
+// prepared is enough to execute them: core.fsmonitor is run by `status`, and a filter.<n>.clean
+// driver is run for any path with a `filter` attribute. A repository that asks for any of these
+// gets no git integration at all, rather than a shell.
+static bool repoConfigIsSafe(const QString &repoRoot) {
+    static const QStringList dangerous = {
+        "core.fsmonitor", "core.hookspath", "core.sshcommand", "core.pager", "core.editor",
+        "core.askpass", "credential.helper", "diff.external", "init.templatedir",
+        "uploadpack.packobjectshook", "sequence.editor",
+    };
+    // Everything git itself would read, with the files the config includes and config.worktree:
+    // asking for --local alone leaves both out. Only the user's and the system's own are trusted.
+    QProcess cfg;
+    cfg.start("git", { "-C", repoRoot, "config", "--includes", "--show-scope", "--name-only", "--list", "-z" });
+    if (!cfg.waitForFinished(1500) || cfg.exitCode() != 0) return false;    // unreadable config: assume unsafe
+    const QStringList out = QString::fromUtf8(cfg.readAllStandardOutput()).toLower().split(QChar('\0'));
+    for (qsizetype i = 0; i + 1 < out.size(); i += 2) {
+        if (out[i] == "global" || out[i] == "system") continue;
+        const QString &key = out[i + 1];
+        if (dangerous.contains(key)) return false;
+        // filter.<driver>.clean/.smudge and diff.<driver>.textconv name commands too.
+        if (key.startsWith("filter.") || (key.startsWith("diff.") && key.endsWith(".textconv"))) return false;
+    }
+    return true;
+}
+
+bool GitStatusProvider::run(const QString &repoRoot, const QStringList &args, int msecs, QByteArray *output) {
+    if (!repoConfigIsSafe(repoRoot)) return false;
+    QProcess git;
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert("GIT_NO_LAZY_FETCH", "1");        // a partial clone would run its remote's upload-pack
+    env.insert("GIT_TERMINAL_PROMPT", "0");
+    git.setProcessEnvironment(env);
+    // Belt and braces for the keys that name a command. A signature check runs gpg.program.
+    git.start("git", QStringList{ "-C", repoRoot, "--no-optional-locks", "--no-pager",
+                                  "-c", "core.fsmonitor=", "-c", "core.hooksPath=/dev/null",
+                                  "-c", "log.showSignature=false" } + args);
+    if (!git.waitForFinished(msecs) || git.exitCode() != 0) return false;
+    if (output) *output = git.readAllStandardOutput();
+    return true;
+}
 
 class GitWorker : public QRunnable {
 public:
@@ -11,37 +53,6 @@ public:
         : m_dirPath(dirPath), m_provider(provider)
     {
         setAutoDelete(true);
-    }
-
-    // Belt and braces for the config keys that name a command, in case a new one appears.
-    static QStringList gitArgs(const QString &repoRoot) {
-        return { "-C", repoRoot, "--no-optional-locks",
-                 "-c", "core.fsmonitor=", "-c", "core.hooksPath=/dev/null",
-                 "-c", "core.quotePath=false" };
-    }
-
-    // git runs commands named in the repository's OWN config, so browsing a folder someone
-    // else prepared is enough to execute them: core.fsmonitor is run by `status`, and a
-    // filter.<n>.clean driver is run for any path with a `filter` attribute. A repository that
-    // asks for any of these gets no git integration at all, rather than a shell.
-    static bool repoConfigIsSafe(const QString &repoRoot) {
-        static const QStringList dangerous = {
-            "core.fsmonitor", "core.hookspath", "core.sshcommand", "core.pager", "core.editor",
-            "core.askpass", "credential.helper", "diff.external", "init.templatedir",
-            "uploadpack.packobjectshook", "sequence.editor",
-        };
-        QProcess cfg;
-        cfg.start("git", { "-C", repoRoot, "config", "--local", "--name-only", "--list" });
-        if (!cfg.waitForFinished(1500)) return false;          // unreadable config: assume unsafe
-        const QStringList keys = QString::fromUtf8(cfg.readAllStandardOutput())
-                                     .toLower().split('\n', Qt::SkipEmptyParts);
-        for (QString key : keys) {
-            key = key.trimmed();
-            if (dangerous.contains(key)) return false;
-            // filter.<driver>.clean/.smudge and diff.<driver>.textconv name commands too.
-            if (key.startsWith("filter.") || (key.startsWith("diff.") && key.endsWith(".textconv"))) return false;
-        }
-        return true;
     }
 
     void run() override {
@@ -54,68 +65,45 @@ public:
         // 1. Check if git repo
         QProcess rootProc;
         rootProc.start("git", { "-C", m_dirPath, "rev-parse", "--show-toplevel" });
-        if (!rootProc.waitForFinished(1500) || rootProc.exitCode() != 0) {
+        if (!rootProc.waitForFinished(1500)) return;
+        QString repoRoot = rootProc.exitCode() == 0 ? QString::fromUtf8(rootProc.readAllStandardOutput()) : QString();
+        if (repoRoot.endsWith('\n')) repoRoot.chop(1);
+
+        // 2. Get current branch and status. An unsafe repository shows no badges and runs nothing.
+        QByteArray branchOut, statusOut;
+        if (repoRoot.isEmpty() || !GitStatusProvider::run(repoRoot, { "branch", "--show-current" }, 1500, &branchOut)) {
+            QMetaObject::invokeMethod(m_provider, [provider = m_provider, dir = m_dirPath]() {     // it may have been one before
+                { QMutexLocker locker(&provider->m_mutex); if (!provider->m_dirToRepoRoot.remove(dir)) return; }
+                emit provider->branchUpdated(dir, QString(), true);
+            }, Qt::QueuedConnection);
             return;
         }
-
-        QString repoRoot = QString::fromUtf8(rootProc.readAllStandardOutput()).trimmed();
-        if (repoRoot.isEmpty()) return;
-        if (!repoConfigIsSafe(repoRoot)) return;   // hostile repository: show no badges, run nothing
-
-        // 2. Get current branch
-        QProcess branchProc;
-        branchProc.start("git", gitArgs(repoRoot) << "branch" << "--show-current");
-        QString branch = "HEAD";
-        if (branchProc.waitForFinished(1500) && branchProc.exitCode() == 0) {
-            QString b = QString::fromUtf8(branchProc.readAllStandardOutput()).trimmed();
-            if (!b.isEmpty()) branch = b;
-        }
-
-        // 3. Get status --porcelain
-        QProcess statusProc;
-        statusProc.start("git", gitArgs(repoRoot) << "status" << "--porcelain" << "-uall");
-        QHash<QString, GitFileState> statuses;
-        bool isClean = true;
-
-        if (statusProc.waitForFinished(3000) && statusProc.exitCode() == 0) {
-            QString statusOut = QString::fromUtf8(statusProc.readAllStandardOutput());
-            QStringList lines = statusOut.split('\n', Qt::SkipEmptyParts);
-            isClean = lines.isEmpty();
-
-            for (const QString &line : lines) {
-                if (line.length() < 4) continue;
-                QString code = line.left(2);
-                QString relPath = line.mid(3);
-                // Renames list "old -> new"; take the new name, then strip surrounding quotes
-                if (relPath.contains(" -> ")) {
-                    relPath = relPath.section(" -> ", 1);
-                }
-                relPath = relPath.trimmed();
-                if (relPath.startsWith('"') && relPath.endsWith('"') && relPath.length() >= 2) {
-                    relPath = relPath.mid(1, relPath.length() - 2);
-                }
-
-                QString absPath = QDir(repoRoot).filePath(relPath);
-                GitFileState state = GitFileState::None;
-
-                if (code == "??" || code == "??") {
-                    state = GitFileState::Untracked;
-                } else if (code.contains('M')) {
-                    state = GitFileState::Modified;
-                } else if (code.contains('A')) {
-                    state = GitFileState::Staged;
-                } else if (code.contains('D')) {
-                    state = GitFileState::Deleted;
-                } else if (code.contains('R')) {
-                    state = GitFileState::Renamed;
-                }
-
-                if (state != GitFileState::None) {
-                    statuses.insert(absPath, state);
-                }
-            }
-        } else {
+        QString branch = QString::fromUtf8(branchOut).trimmed();
+        if (branch.isEmpty()) branch = "HEAD";
+        // A submodule has a config of its own, which looking inside it would obey.
+        if (!GitStatusProvider::run(repoRoot, { "status", "--porcelain", "-z", "-uall", "--ignore-submodules=dirty" }, 3000, &statusOut))
             return; // timeout/failure: keep the previous badges instead of reporting a clean repo
+
+        // git answers with the real path; the folder may be open through a link to it.
+        const QString real = QFileInfo(m_dirPath).canonicalFilePath(), below = real.mid(repoRoot.size());
+        if (real != m_dirPath && real.startsWith(repoRoot) && m_dirPath.endsWith(below))
+            repoRoot = m_dirPath.left(m_dirPath.size() - below.size());
+
+        QHash<QString, GitFileState> statuses;
+        const QList<QByteArray> entries = statusOut.split('\0');
+        const bool isClean = statusOut.isEmpty();
+        for (qsizetype i = 0; i < entries.size(); ++i) {
+            if (entries[i].size() < 4) continue;
+            const QByteArray code = entries[i].left(2);
+            const QString path = repoRoot + "/" + QFile::decodeName(entries[i].mid(3));
+            if (code.contains('R') || code.contains('C')) ++i;      // followed by the old name
+            GitFileState state = GitFileState::None;
+            if (code == "??") state = GitFileState::Untracked;
+            else if (code.contains('M') || code.contains('U') || code.contains('T')) state = GitFileState::Modified;
+            else if (code.contains('A')) state = GitFileState::Staged;
+            else if (code.contains('D')) state = GitFileState::Deleted;
+            else if (code.contains('R') || code.contains('C')) state = GitFileState::Renamed;
+            if (state != GitFileState::None) statuses.insert(path, state);
         }
 
         QString dir = m_dirPath;

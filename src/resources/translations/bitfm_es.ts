@@ -283,5 +283,27 @@
     <message numerus="yes"><source>%n second(s) left</source><translation><numerusform>Queda %n segundo</numerusform><numerusform>Quedan %n segundos</numerusform></translation></message>
     <message numerus="yes"><source>%n minute(s) left</source><translation><numerusform>Queda %n minuto</numerusform><numerusform>Quedan %n minutos</numerusform></translation></message>
     <message numerus="yes"><source>%n hour(s) left</source><translation><numerusform>Queda %n hora</numerusform><numerusform>Quedan %n horas</numerusform></translation></message>
+    <message><source>'%1' is a device, pipe or socket. Only .tar archives can hold those.</source><translation>'%1' es un dispositivo, una tubería o un socket. Solo los archivos .tar pueden contenerlos.</translation></message>
+    <message><source>'%1' is inside a folder in the Trash. Restore that folder instead.</source><translation>'%1' está dentro de una carpeta de la papelera. Restaure esa carpeta.</translation></message>
+    <message><source>'%1' is not a valid name.</source><translation>'%1' no es un nombre válido.</translation></message>
+    <message><source>'%1' is not a valid server address.</source><translation>'%1' no es una dirección de servidor válida.</translation></message>
+    <message><source>%1+ items</source><translation>Más de %1 elementos</translation></message>
+    <message><source>Conflict detected: a target name is duplicated, already exists or is not valid.</source><translation>Conflicto: un nombre de destino está repetido, ya existe o no es válido.</translation></message>
+    <message><source>Git could not read this repository.</source><translation>Git no pudo leer este repositorio.</translation></message>
+    <message><source>Invalid Name</source><translation>Nombre no válido</translation></message>
+    <message><source>iPhone or iPad</source><translation>iPhone o iPad</translation></message>
+    <message><source>Items in the Trash cannot be changed. Restore them first.</source><translation>Los elementos de la papelera no se pueden modificar. Restáurelos primero.</translation></message>
+    <message><source>It is a link to: %1</source><translation>Es un enlace a: %1</translation></message>
+    <message><source>It is taking too long. It may still be busy, so do not unplug it yet.</source><translation>Está tardando demasiado. Puede que siga ocupado, así que no lo desconecte todavía.</translation></message>
+    <message><source>Only folders that are not in Favorites yet can be added</source><translation>Solo se pueden añadir carpetas que aún no estén en Favoritos</translation></message>
+    <message><source>Open a folder first, then paste there.</source><translation>Abra primero una carpeta y pegue allí.</translation></message>
+    <message><source>Run</source><translation>Ejecutar</translation></message>
+    <message><source>Run "%1"?</source><translation>¿Ejecutar «%1»?</translation></message>
+    <message><source>Run Program</source><translation>Ejecutar programa</translation></message>
+    <message><source>The last command is still running. Press Ctrl+C to stop it.</source><translation>El último comando sigue en ejecución. Pulse Ctrl+C para detenerlo.</translation></message>
+    <message><source>The pattern is not a valid regular expression.</source><translation>El patrón no es una expresión regular válida.</translation></message>
+    <message><source>There is not enough free space to unpack it.</source><translation>No hay suficiente espacio libre para descomprimirlo.</translation></message>
+    <message><source>This is a program, not a document. It can do anything you can, so run it only if you trust where it came from.</source><translation>Es un programa, no un documento. Puede hacer todo lo que usted puede, así que ejecútelo solo si confía en su origen.</translation></message>
+    <message><source>It holds too many files to list. It can still be extracted.</source><translation>Contiene demasiados archivos para mostrarlos. Aun así se puede extraer.</translation></message>
 </context>
 </TS>

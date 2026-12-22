@@ -1,4 +1,5 @@
 #include "UndoManager.h"
+#include "TagManager.h"
 #include "FileJob.h"
 #include "FileOperations.h"
 #include <QDateTime>
@@ -24,6 +25,7 @@ void UndoManager::record(Entry::Kind kind, const Pairs &pairs) {
     for (const auto &[from, to] : pairs)
         if (QDir::cleanPath(from) != QDir::cleanPath(to)) e.pairs.append({ from, to });
     if (e.pairs.isEmpty()) return;
+    if (kind != Entry::Trash) TagManager::instance().followMoves(e.pairs);     // from the Trash an item returns to its old place
     keep(m_undo, e, kMaxEntries);
     m_redo.clear();          // a new action starts a new history
     emit changed();
@@ -76,7 +78,15 @@ void UndoManager::step(bool redo, QWidget *window, const Done &done) {
     const Pairs todo = redo ? e.pairs : swapped(e.pairs);
 
     // result holds what really moved; it becomes the entry that reverses this step.
-    auto settle = [this, redo, e](const Pairs &result) {
+    auto settle = [this, redo, e, todo](const Pairs &result) {
+        QSet<QString> reached;                  // what was not can still be undone, if it is still there
+        for (const auto &pair : result) reached << pair.first;
+        Pairs rest;
+        for (const auto &pair : todo)
+            if (!reached.contains(pair.first) && (QFileInfo::exists(pair.first) || QFileInfo(pair.first).isSymLink())) rest << pair;
+        if (!rest.isEmpty()) keep(redo ? m_redo : m_undo, { e.kind, redo ? rest : swapped(rest) }, kMaxEntries);
+        if (result.isEmpty()) return;
+        if (e.kind != Entry::Trash) TagManager::instance().followMoves(result);
         keep(redo ? m_undo : m_redo, { e.kind, redo ? result : swapped(result) }, kMaxEntries);
     };
 
@@ -96,17 +106,10 @@ void UndoManager::step(bool redo, QWidget *window, const Done &done) {
     m_busy = true;
     emit changed();
     const QPointer<QWidget> guard(window);
-    connect(job, &FileJob::finished, this, [this, redo, e, todo, job, settle, done, guard]() {
+    connect(job, &FileJob::finished, this, [this, redo, job, settle, done, guard]() {
         m_busy = false;
         const JobResult &r = job->result();
         settle(r.moved);
-        if (r.canceled) {                       // what was not reached can still be undone
-            QSet<QString> reached;
-            for (const auto &pair : r.moved) reached << pair.first;
-            Pairs rest;
-            for (const auto &pair : todo) if (!reached.contains(pair.first)) rest << pair;
-            keep(redo ? m_redo : m_undo, { e.kind, redo ? rest : swapped(rest) }, kMaxEntries);
-        }
         emit changed();
         if (done && guard) done(r.ok ? (redo ? tr("Redone") : tr("Undone")) : r.message);
     });

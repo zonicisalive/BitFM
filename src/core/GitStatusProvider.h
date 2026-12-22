@@ -32,6 +32,10 @@ public:
 
     void requestGitStatus(const QString &dirPath);
 
+    // The only way to run git on a folder being browsed: refuses a repository whose own config
+    // names commands. Blocks, and is false on failure too.
+    static bool run(const QString &repoRoot, const QStringList &args, int msecs, QByteArray *output);
+
 signals:
     void branchUpdated(const QString &dirPath, const QString &branchName, bool isClean);
     void statusUpdated(const QString &repoRoot);
